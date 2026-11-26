@@ -1,0 +1,439 @@
+/* 關聯圖：鋪滿整個畫面，其他元件浮在上面 */
+.graph {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  display: grid;
+  place-items: center;
+  background: radial-gradient(ellipse at 50% 40%, #131836 0%, var(--bg) 75%);
+}
+
+/* 星空與星雲畫在這層 canvas 上，跟著視角轉動 */
+.graph__sky {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.graph__svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none; /* 拖曳與雙指縮放由程式處理 */
+  cursor: grab;
+  user-select: none;
+}
+
+.graph__svg:active {
+  cursor: grabbing;
+}
+
+.graph__node {
+  cursor: pointer;
+  transition: opacity 0.2s;
+}
+
+.graph__edge {
+  stroke: rgba(160, 180, 255, 0.42);
+  stroke-width: 1.2;
+  pointer-events: none;
+}
+
+/* 流動的光點：一小段亮線沿著連線從事件流向概念 */
+.graph__flow {
+  stroke: rgba(200, 225, 255, 0.95);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-dasharray: 2 26;
+  animation: graph-flow 1.8s linear infinite;
+}
+
+@keyframes graph-flow {
+  to {
+    stroke-dashoffset: -28;
+  }
+}
+
+/* 手動連結：虛線 */
+.graph__edge--link {
+  stroke: rgba(196, 160, 255, 0.75);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+  animation: graph-link 1.2s linear infinite;
+}
+
+@keyframes graph-link {
+  to {
+    stroke-dashoffset: -9;
+  }
+}
+
+/* 沒被標出來的變暗。連線的透明度由程式依遠近設定，所以變暗要蓋過它 */
+.graph__node.is-dim {
+  opacity: 0.12;
+}
+
+.graph__edge.is-dim {
+  opacity: 0.06 !important;
+}
+
+.graph__edge.is-focus:not(.graph__flow) {
+  stroke: rgba(190, 205, 255, 0.7);
+}
+
+/* 概念：一團星雲，名稱在中間 */
+.graph__nebula {
+  pointer-events: none;
+}
+
+.graph__concept rect {
+  fill: rgba(14, 44, 52, 0.7);
+  stroke: rgba(110, 231, 200, 0.45);
+  stroke-width: 1;
+}
+
+.graph__concept text {
+  fill: #c8f5e6;
+  font-size: 13px;
+  letter-spacing: 0.04em;
+}
+
+.graph__concept.is-selected rect {
+  fill: rgba(40, 140, 130, 0.85);
+  stroke: #9ff0d8;
+  stroke-width: 1.5;
+}
+
+/* 事件：一顆發光的星。亮的核心 + 外面一圈光暈 */
+.graph__hit {
+  fill: transparent;
+}
+
+.graph__halo,
+.graph__flare,
+.graph__ring {
+  pointer-events: none;
+}
+
+.graph__flare {
+  stroke: rgba(255, 226, 170, 0.55);
+  stroke-width: 1;
+  stroke-linecap: round;
+}
+
+.graph__ring {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 1.5;
+}
+
+/* 快思考失敗過：紅圈，提醒這裡可能是盲區 */
+.graph__star--warn .graph__ring {
+  stroke: var(--offline);
+}
+
+.graph__star.is-selected .graph__ring {
+  stroke: #fff;
+  stroke-width: 2;
+}
+
+.graph__star-label {
+  fill: var(--text);
+  font-size: 12px;
+  paint-order: stroke;
+  stroke: rgba(5, 6, 15, 0.85);
+  stroke-width: 3px;
+  pointer-events: none;
+}
+
+/* 拉遠時、或立體視角裡轉到後半邊時，事件的名稱先收起來；被標出來的仍然顯示 */
+.graph--far .graph__star-label,
+.graph__star.is-far .graph__star-label {
+  display: none;
+}
+
+.graph__star.is-selected .graph__star-label,
+.graph__star.is-focus .graph__star-label {
+  display: block;
+}
+
+.graph__empty {
+  position: relative;
+  margin: 0;
+  padding: 0 var(--gutter);
+  pointer-events: none;
+  color: var(--text-dim);
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  text-align: center;
+}
+
+.graph__legend {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 60px);
+  left: var(--gutter);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: var(--text-dim);
+  font-size: 12px;
+  pointer-events: none;
+}
+
+.graph__legend li {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.graph__key {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #8a8fb3;
+}
+
+.graph__key--lit {
+  background: var(--accent);
+}
+
+.graph__key--warn {
+  box-shadow: 0 0 0 2px var(--offline);
+}
+
+/* 右上角：平面／立體切換 */
+.graph__tools {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 56px);
+  right: var(--gutter);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.graph__mode {
+  display: flex;
+  padding: 3px;
+  border: 1px solid rgba(148, 163, 184, 0.24);
+  border-radius: 999px;
+  background: rgba(8, 12, 24, 0.6);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+
+.graph__mode button {
+  padding: 5px 12px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-dim);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.graph__mode button[aria-pressed='true'] {
+  background: rgba(255, 217, 138, 0.16);
+  color: var(--accent);
+}
+
+/* 回到全覽：右下角，輸入框的上方，拇指按得到 */
+/* 右下角的按鍵膠囊：縮小、全覽、放大、跳到主題 */
+.graph__dock {
+  position: absolute;
+  right: var(--gutter);
+  bottom: calc(env(safe-area-inset-bottom) + 160px);
+  display: flex;
+  align-items: center;
+  padding: 3px;
+  border: 1px solid rgba(169, 184, 255, 0.35);
+  border-radius: 999px;
+  background: rgba(14, 18, 38, 0.82);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+
+.graph__dock button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 40px;
+  height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 999px;
+  color: var(--text);
+  background: none;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.graph__dock button:hover,
+.graph__dock button[aria-expanded='true'] {
+  background: rgba(169, 184, 255, 0.16);
+}
+
+.graph__dock button + button {
+  margin-left: 2px;
+}
+
+/* 主題清單：從膠囊往上展開 */
+.graph__topics {
+  position: absolute;
+  right: var(--gutter);
+  bottom: calc(env(safe-area-inset-bottom) + 210px);
+  width: min(340px, calc(100% - var(--gutter) * 2));
+  max-height: min(56dvh, 460px);
+  overflow-y: auto;
+  padding: 8px;
+  border: 1px solid rgba(169, 184, 255, 0.3);
+  border-radius: 14px;
+  background: rgba(14, 18, 38, 0.94);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45);
+}
+
+.graph__topics-hint {
+  margin: 2px 6px 6px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.graph__topics ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.graph__topics button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 8px 6px;
+  border: 0;
+  border-radius: 10px;
+  color: var(--text);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.graph__topics button:hover,
+.graph__topics button[aria-current='true'] {
+  background: rgba(94, 234, 212, 0.12);
+}
+
+.graph__topics kbd {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  color: var(--text-dim);
+  font: 12px/20px ui-monospace, monospace;
+  text-align: center;
+}
+
+.graph__topics kbd:empty {
+  border-color: transparent;
+}
+
+.graph__topic-name {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  font-size: 14px;
+}
+
+.graph__topic-name small {
+  overflow: hidden;
+  color: var(--text-dim);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.graph__topic-count {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+/* 匯入的宇宙沒有下方的輸入框，膠囊放低一點 */
+.graph--universe .graph__dock {
+  bottom: calc(env(safe-area-inset-bottom) + 24px);
+}
+
+.graph--universe .graph__topics {
+  bottom: calc(env(safe-area-inset-bottom) + 76px);
+}
+
+/* 圖例不要伸到右上角的按鈕底下 */
+.graph__legend {
+  max-width: calc(100% - var(--gutter) * 2 - 130px);
+}
+
+/* 系統設定「減少動態效果」時，連線不流動 */
+@media (prefers-reduced-motion: reduce) {
+  .graph__flow,
+  .graph__edge--link {
+    animation: none;
+  }
+}
+
+/* 選了概念之後：比較它底下的事件 */
+.graph__compare {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 104px);
+  left: 50%;
+  max-width: calc(100% - var(--gutter) * 2);
+  transform: translateX(-50%);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.graph__compare {
+  background: rgba(8, 12, 24, 0.75);
+  -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+  color: var(--accent);
+}
+
+/* 匯入的宇宙：條目之間的引用很多，虛線不流動、淡一點，免得畫面太亂也比較省電 */
+.graph--universe .graph__edge--link {
+  stroke: rgba(196, 160, 255, 0.35);
+  stroke-width: 1;
+  animation: none;
+}
+
+.graph--universe .graph__edge--link.is-focus {
+  stroke: rgba(196, 160, 255, 0.85);
+  stroke-width: 1.5;
+}
+
+/* 匯入的宇宙版本很多，全覽時版本名稱也先收起來，只留星雲；放大或選到時才顯示 */
+.graph--universe .graph--far .graph__concept:not(.is-selected):not(.is-focus) rect,
+.graph--universe .graph--far .graph__concept:not(.is-selected):not(.is-focus) text {
+  display: none;
+}
+
+/* 名稱和別的名稱重疊時收起來（選到的星不會被收） */
+.graph__star.is-crowded .graph__star-label,
+.graph__star.is-crowded.is-focus .graph__star-label {
+  display: none;
+}
+
+.graph__concept.is-crowded rect,
+.graph__concept.is-crowded text {
+  display: none;
+}

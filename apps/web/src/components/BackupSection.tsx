@@ -9,7 +9,7 @@ const SHOWN = 10
 
 const formatSize = (size: number) =>
   size < 1024 * 1024 ? `${Math.max(1, Math.round(size / 1024))} KB` : `${(size / 1024 / 1024).toFixed(1)} MB`
-const countsText = (counts: ImportCounts) => `${counts.stars} 顆星體、${counts.records} 筆紀錄、${counts.ideas} 個想法`
+const countsText = (counts: ImportCounts) => `${counts.stars} 件事、${counts.records} 筆紀錄、${counts.ideas} 個想法`
 
 // 設定面板裡的「備份」：自動備份清單、立即備份、還原，以及匯出／匯入 JSON
 export function BackupSection({ onDataReplaced }: { onDataReplaced: (message: string) => void }) {

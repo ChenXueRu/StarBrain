@@ -7,6 +7,7 @@ import { createApp } from './app.js'
 import { startBackupScheduler } from './backups.js'
 import { config } from './config.js'
 import { openDb } from './db.js'
+import { startDropWatcher } from './drop.js'
 import { startInboxPoller } from './inbox.js'
 import { ensureSuperclusters, seedDefaultStructure } from './structure.js'
 
@@ -19,6 +20,7 @@ const app = createApp(db, {
   backupDir: config.backupDir,
   backupKeep: config.backupKeep,
   ai: { secretsPath: join(config.dataDir, 'secrets.json') },
+  universesDir: config.universesDir,
 })
 
 // 正式環境由後端直接提供前端畫面，Cloudflare Tunnel 只需要接一個埠
@@ -41,4 +43,6 @@ serve({ fetch: app.fetch, hostname: '127.0.0.1', port: config.port }, (info) => 
   startBackupScheduler(db, config.backupDir, config.backupKeep)
   // 手機收件匣：啟動時與之後每 5 分鐘領取一次（網址與 ADMIN_TOKEN 都設定好才會動作）
   startInboxPoller(db, app, new SecretStore(join(config.dataDir, 'secrets.json'), process.env))
+  // 資料夾收件匣：其他工具存進來的 SB_*.json 自動匯入
+  if (config.dropDir) startDropWatcher(db, config.dropDir)
 })

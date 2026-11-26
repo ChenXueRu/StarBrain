@@ -5,7 +5,7 @@ import { z } from 'zod'
 z.config(z.locales.zhTW())
 
 export type Row = Record<string, unknown>
-export type Table = 'categories' | 'star_groups' | 'stars' | 'records' | 'ideas'
+export type Table = 'categories' | 'star_groups' | 'stars' | 'records' | 'ideas' | 'concepts' | 'star_links'
 
 export class HttpError extends Error {
   constructor(

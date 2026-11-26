@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { SCHEMA_VERSION, transaction } from '../db.js'
 import { HttpError, insertRow, isoDate, now, parse, parseBody, toJson } from '../http.js'
 import { categoryFields } from './categories.js'
+import { conceptName, linkNote } from './graph.js'
 import { groupFields } from './groups.js'
 import { ideaFields } from './ideas.js'
 import { recordFields } from './records.js'
@@ -24,6 +25,12 @@ const backupSchema = z.strictObject({
   records: z.array(z.strictObject({ ...stamps, ...recordFields, occurredAt: isoDate, clientRef })),
   // 版本 1 的備份沒有 ideas；版本 2 起必填，在 validate 檢查
   ideas: z.array(z.strictObject({ ...stamps, ...ideaFields, clientRef })).optional(),
+  // 版本 8 起才有；舊備份沒有，等同空的
+  concepts: z.array(z.strictObject({ ...stamps, name: conceptName })).optional(),
+  starConcepts: z.array(z.strictObject({ starId: z.string().min(1), conceptId: z.string().min(1) })).optional(),
+  links: z
+    .array(z.strictObject({ id: z.string().min(1), aId: z.string().min(1), bId: z.string().min(1), note: linkNote.nullable(), createdAt: isoDate }))
+    .optional(),
   settings: z.record(z.string().min(1), z.json()),
 })
 type Backup = z.output<typeof backupSchema>
@@ -39,6 +46,9 @@ export function exportAll(db: DatabaseSync) {
     stars: all('SELECT * FROM stars ORDER BY created_at, id'),
     records: all('SELECT * FROM records ORDER BY occurred_at, id'),
     ideas: all('SELECT * FROM ideas ORDER BY created_at, id'),
+    concepts: all('SELECT * FROM concepts ORDER BY created_at, id'),
+    starConcepts: all('SELECT * FROM star_concepts ORDER BY star_id, concept_id'),
+    links: all('SELECT * FROM star_links ORDER BY created_at, id'),
     settings: readSettings(db),
   }
 }
@@ -89,6 +99,17 @@ function validate(data: Backup) {
   for (const record of data.records) {
     if (!starIds.has(record.starId)) throw new HttpError(400, `紀錄 ${record.id} 找不到所屬的星體`)
   }
+  const conceptIds = ids(data.concepts ?? [], '概念')
+  if (new Set((data.concepts ?? []).map((row) => row.name.toLowerCase())).size !== conceptIds.size) {
+    throw new HttpError(400, '概念名稱有重複')
+  }
+  for (const row of data.starConcepts ?? []) {
+    if (!starIds.has(row.starId) || !conceptIds.has(row.conceptId)) throw new HttpError(400, '概念連結找不到對應的星體或概念')
+  }
+  ids(data.links ?? [], '連結')
+  for (const link of data.links ?? []) {
+    if (!starIds.has(link.aId) || !starIds.has(link.bId) || link.aId >= link.bId) throw new HttpError(400, `連結 ${link.id} 的星體不正確`)
+  }
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -130,7 +151,7 @@ export function replaceAll(db: DatabaseSync, data: Backup) {
   transaction(db, () => {
     // 外鍵檢查延後到交易結束，群組的上層可以排在下層之後
     db.exec('PRAGMA defer_foreign_keys = ON')
-    for (const table of ['records', 'stars', 'star_groups', 'categories', 'ideas', 'settings']) {
+    for (const table of ['star_links', 'star_concepts', 'concepts', 'records', 'stars', 'star_groups', 'categories', 'ideas', 'settings']) {
       db.exec(`DELETE FROM ${table}`)
     }
     for (const row of data.categories) insertRow(db, 'categories', row)
@@ -138,6 +159,10 @@ export function replaceAll(db: DatabaseSync, data: Backup) {
     for (const row of data.stars) insertRow(db, 'stars', row)
     for (const row of data.records) insertRow(db, 'records', row)
     for (const row of ideas) insertRow(db, 'ideas', row)
+    for (const row of data.concepts ?? []) insertRow(db, 'concepts', row)
+    const join = db.prepare('INSERT OR IGNORE INTO star_concepts (star_id, concept_id) VALUES (?, ?)')
+    for (const row of data.starConcepts ?? []) join.run(row.starId, row.conceptId)
+    for (const row of data.links ?? []) insertRow(db, 'star_links', row)
     const setting = db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)')
     for (const [key, value] of Object.entries(data.settings)) setting.run(key, JSON.stringify(value))
   })

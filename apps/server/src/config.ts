@@ -21,6 +21,10 @@ export const config = {
   backupDir: resolve(process.env.STARBRAIN_BACKUP_DIR || resolve(dataDir, 'backups')),
   backupKeep: Number.isFinite(keep) ? Math.max(1, keep) : 30,
   webDist: resolve(repoRoot, 'apps/web/dist'),
+  // 資料夾收件匣：放進這個資料夾的 SB_*.json 會自動匯入（例如 Google Drive 電腦版同步的資料夾）；留空則不啟用
+  dropDir: process.env.STARBRAIN_DROP_DIR ? resolve(process.env.STARBRAIN_DROP_DIR) : null,
+  // 從外部資料庫匯入的唯讀宇宙（衍生檔，data/ 已被 .gitignore 排除）
+  universesDir: resolve(process.env.STARBRAIN_UNIVERSES_DIR || resolve(repoRoot, 'data/universes')),
 }
 
 const outsideRepo = (dir: string) => {

@@ -1,7 +1,7 @@
 import { X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
-import { listGroups, listRecords, listStars } from '../api'
-import type { Group, Star, StarRecord } from '../api'
+import { getGraph, listRecords } from '../api'
+import type { GraphConcept, GraphStar, StarRecord } from '../api'
 import { bucketRecords, classifyRecord, dayKey, KIND_LABEL, rangeBounds, WEEKDAYS } from '../starUtils'
 import type { TimelineRange } from '../starUtils'
 
@@ -24,8 +24,7 @@ const RANGES: { value: TimelineRange; label: string }[] = [
   { value: 'custom', label: '自訂' },
 ]
 
-const NO_SUPERCLUSTER = '__none__'
-const MAX_GROUP_STEPS = 10
+const NO_CONCEPT = '__none__'
 
 const pad2 = (value: number) => String(value).padStart(2, '0')
 const clock = (iso: string) => {
@@ -34,28 +33,28 @@ const clock = (iso: string) => {
 }
 const shortDay = (key: string) => `${Number(key.slice(5, 7))}/${Number(key.slice(8))}`
 
-// 時間線：依日期排列的紀錄，上方是密度圖；可以用範圍與超星系團篩選
+// 時間線：依日期排列的紀錄，上方是密度圖；可以用範圍與概念篩選
 export function TimelinePanel({ open, onClose, onOpenStar, refreshKey }: Props) {
   const [range, setRange] = useState<TimelineRange>('30')
   const [customFrom, setCustomFrom] = useState('')
   const [customTo, setCustomTo] = useState('')
-  const [supercluster, setSupercluster] = useState('')
+  const [concept, setConcept] = useState('')
   const [records, setRecords] = useState<TimelineRecord[] | null>(null)
-  const [stars, setStars] = useState<Star[]>([])
-  const [groups, setGroups] = useState<Group[]>([])
+  const [stars, setStars] = useState<GraphStar[]>([])
+  const [concepts, setConcepts] = useState<GraphConcept[]>([])
   const [error, setError] = useState('')
 
-  // 星體與群組只在開啟或資料變動時載入，換範圍不必重抓
+  // 事件與概念只在開啟或資料變動時載入，換範圍不必重抓
   useEffect(() => {
     if (!open) return
     let active = true
-    Promise.all([listStars(), listGroups()])
-      .then(([nextStars, nextGroups]) => {
+    getGraph()
+      .then((graph) => {
         if (!active) return
-        setStars(nextStars)
-        setGroups(nextGroups)
+        setStars(graph.stars)
+        setConcepts(graph.concepts)
       })
-      .catch((err: unknown) => active && setError(err instanceof Error ? err.message : '無法載入星體'))
+      .catch((err: unknown) => active && setError(err instanceof Error ? err.message : '無法載入事件'))
     return () => {
       active = false
     }
@@ -87,28 +86,13 @@ export function TimelinePanel({ open, onClose, onOpenStar, refreshKey }: Props) 
   }, [open, onClose])
 
   const starById = useMemo(() => new Map(stars.map((star) => [star.id, star])), [stars])
-  const groupById = useMemo(() => new Map(groups.map((group) => [group.id, group])), [groups])
-  const superclusters = useMemo(() => groups.filter((group) => group.level === 3).sort((a, b) => a.name.localeCompare(b.name, 'zh-Hant')), [groups])
-
-  // 星體所屬的超星系團（層級 3）：從星系往上找，層數有上限避免壞資料造成無窮迴圈
-  const superclusterOf = (starId: string) => {
-    let id = starById.get(starId)?.groupId ?? null
-    for (let i = 0; id && i < MAX_GROUP_STEPS; i++) {
-      const group = groupById.get(id)
-      if (!group) return null
-      if (group.level === 3) return group.id
-      id = group.parentId
-    }
-    return null
-  }
-
   if (!open) return null
 
   const shown = (records ?? [])
     .filter((record) => {
-      if (supercluster === '') return true
-      const owner = superclusterOf(record.starId)
-      return supercluster === NO_SUPERCLUSTER ? owner === null : owner === supercluster
+      if (concept === '') return true
+      const owned = starById.get(record.starId)?.conceptIds ?? []
+      return concept === NO_CONCEPT ? owned.length === 0 : owned.includes(concept)
     })
     .sort((a, b) => (a.occurredAt < b.occurredAt ? 1 : a.occurredAt > b.occurredAt ? -1 : a.id < b.id ? 1 : -1))
 
@@ -154,15 +138,15 @@ export function TimelinePanel({ open, onClose, onOpenStar, refreshKey }: Props) 
             </select>
           </label>
           <label className="field">
-            <span className="field__label">超星系團</span>
-            <select className="field__control" value={supercluster} onChange={(e) => setSupercluster(e.target.value)}>
+            <span className="field__label">概念</span>
+            <select className="field__control" value={concept} onChange={(e) => setConcept(e.target.value)}>
               <option value="">全部</option>
-              {superclusters.map((group) => (
-                <option key={group.id} value={group.id}>
-                  {group.name}
+              {concepts.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
                 </option>
               ))}
-              <option value={NO_SUPERCLUSTER}>未歸類</option>
+              <option value={NO_CONCEPT}>還沒有概念</option>
             </select>
           </label>
         </div>
@@ -239,7 +223,7 @@ export function TimelinePanel({ open, onClose, onOpenStar, refreshKey }: Props) 
                               <span className={`timeline__dot timeline__dot--${kind}`} aria-hidden="true" />
                               <span className="timeline__body">
                                 <span className="timeline__meta">
-                                  <strong className="timeline__topic">{starById.get(record.starId)?.topic ?? '（星體已刪除）'}</strong>
+                                  <strong className="timeline__topic">{starById.get(record.starId)?.topic ?? '（事件已刪除）'}</strong>
                                   <span className="timeline__time">{clock(record.occurredAt)}</span>
                                 </span>
                                 <span className="timeline__problem">{record.problem}</span>

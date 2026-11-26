@@ -8,11 +8,11 @@ import { migrations, openDb, SCHEMA_VERSION } from './db.js'
 
 const userVersion = (db: DatabaseSync) => (db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
 
-test('openDb 套用 migration 並把 user_version 設為 7', () => {
+test('openDb 套用 migration 並把 user_version 設為 8', () => {
   const db = openDb(':memory:')
-  assert.equal(SCHEMA_VERSION, 7)
-  assert.equal(migrations.length, 7)
-  assert.equal(userVersion(db), 7)
+  assert.equal(SCHEMA_VERSION, 8)
+  assert.equal(migrations.length, 8)
+  assert.equal(userVersion(db), 8)
   const tables = db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => row.name)
   for (const name of ['categories', 'star_groups', 'stars', 'records', 'settings', 'ideas']) {
     assert.ok(tables.includes(name), name)
@@ -34,7 +34,7 @@ test('重新開啟既有的資料庫檔不會重跑 migration，資料仍在', (
 
     // 若重跑 migration，CREATE TABLE 會因為資料表已存在而丟錯，或資料被清掉
     const second = openDb(file)
-    assert.equal(userVersion(second), 7)
+    assert.equal(userVersion(second), 8)
     assert.equal(second.prepare('SELECT COUNT(*) AS n FROM categories').get()?.n, 1)
     second.close()
   } finally {
@@ -53,7 +53,7 @@ test('版本 1 的資料庫檔升級到最新版本，原有資料保留並多�
     old.close()
 
     const db = openDb(file)
-    assert.equal(userVersion(db), 7)
+    assert.equal(userVersion(db), 8)
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM categories').get()?.n, 1)
     assert.equal(db.prepare('SELECT COUNT(*) AS n FROM ideas').get()?.n, 0)
     db.close()
@@ -78,7 +78,7 @@ test('版本 2 的資料庫檔升級到最新版本，原有資料保留，recor
     old.close()
 
     const db = openDb(file)
-    assert.equal(userVersion(db), 7)
+    assert.equal(userVersion(db), 8)
     assert.equal(db.prepare('SELECT client_ref FROM records WHERE id = ?').get('r1')?.client_ref, null)
     assert.equal(db.prepare('SELECT client_ref FROM ideas WHERE id = ?').get('i1')?.client_ref, null)
 
@@ -120,7 +120,7 @@ test('版本 3 的資料庫檔升級到最新版本，原有紀錄多出可為�
     old.close()
 
     const db = openDb(file)
-    assert.equal(userVersion(db), 7)
+    assert.equal(userVersion(db), 8)
     assert.equal(db.prepare('SELECT mindset_frameworks FROM records WHERE id = ?').get('r1')?.mindset_frameworks, null)
     db.close()
   } finally {
@@ -148,7 +148,7 @@ test('版本 4 的資料庫檔升級到版本 5，四層群組改為三層，星
     old.close()
 
     const db = openDb(file)
-    assert.equal(userVersion(db), 7)
+    assert.equal(userVersion(db), 8)
     const group = (id: string) => db.prepare('SELECT level, parent_id FROM star_groups WHERE id = ?').get(id)
     assert.deepEqual({ ...group('top') }, { level: 3, parent_id: null })
     assert.deepEqual({ ...group('cluster') }, { level: 2, parent_id: 'top' })
@@ -178,7 +178,7 @@ test('版本 6 的資料庫檔升級到版本 7，既有紀錄多出可為空的
     old.close()
 
     const db = openDb(file)
-    assert.equal(userVersion(db), 7)
+    assert.equal(userVersion(db), 8)
     const row = db.prepare('SELECT problem, conclusion, ai_answer FROM records WHERE id = ?').get('r1')
     assert.deepEqual({ ...row }, { problem: 'p', conclusion: 'c', ai_answer: null })
     db.prepare("UPDATE records SET ai_answer = 'AI 說的' WHERE id = 'r1'").run()
@@ -200,10 +200,40 @@ test('版本 5 的資料庫檔升級到版本 6，想法多出可為空的 topic
     old.close()
 
     const db = openDb(file)
-    assert.equal(userVersion(db), 7)
+    assert.equal(userVersion(db), 8)
     assert.equal(db.prepare('SELECT topic FROM ideas WHERE id = ?').get('i1')?.topic, null)
     db.prepare("UPDATE ideas SET topic = '工作' WHERE id = 'i1'").run()
     assert.equal(db.prepare('SELECT topic FROM ideas WHERE id = ?').get('i1')?.topic, '工作')
+    db.close()
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('版本 7 的資料庫檔升級到版本 8，用到的星系轉成概念並掛到原本的星體上', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'starbrain-test-'))
+  const file = join(dir, 'test.db')
+  try {
+    const old = new DatabaseSync(file)
+    for (const sql of migrations.slice(0, 7)) old.exec(sql)
+    old.exec('PRAGMA user_version = 7')
+    old.exec(`
+      INSERT INTO star_groups (id, level, name, created_at, updated_at) VALUES
+        ('g1', 1, '跑步', 't1', 't1'), ('g2', 1, '跑步', 't2', 't2'), ('g3', 1, '沒人用', 't', 't'), ('c1', 2, '健康', 't', 't');
+      INSERT INTO stars (id, topic, group_id, created_at, updated_at) VALUES
+        ('s1', 'a', 'g1', 't', 't'), ('s2', 'b', 'g2', 't', 't'), ('s3', 'c', NULL, 't', 't');
+    `)
+    old.close()
+
+    const db = openDb(file)
+    assert.equal(userVersion(db), 8)
+    // 同名的星系合成一個概念；沒有星體的星系與星系團不轉
+    assert.deepEqual(db.prepare('SELECT id, name FROM concepts').all().map((row) => ({ ...row })), [{ id: 'g1', name: '跑步' }])
+    assert.deepEqual(
+      db.prepare('SELECT star_id, concept_id FROM star_concepts ORDER BY star_id').all().map((row) => ({ ...row })),
+      [{ star_id: 's1', concept_id: 'g1' }, { star_id: 's2', concept_id: 'g1' }],
+    )
+    assert.equal((db.prepare('SELECT COUNT(*) AS n FROM star_groups').get() as { n: number }).n, 4)
     db.close()
   } finally {
     rmSync(dir, { recursive: true, force: true })

@@ -50,11 +50,14 @@ async function networkFirst(request) {
   return cached ?? response ?? Response.error()
 }
 
-// 宇宙畫面用到的讀取：星體清單、星系、單一星體、想法清單（不含 /api/stars/similar）
+// 宇宙畫面用到的讀取：星體清單、星系、單一星體、想法清單、匯入的宇宙（不含 /api/stars/similar）
 const isReadEndpoint = (pathname) =>
   pathname === '/api/stars' ||
+  pathname === '/api/graph' ||
   pathname === '/api/groups' ||
   pathname === '/api/ideas' ||
+  // 匯入的唯讀宇宙與它的卡片
+  pathname.startsWith('/api/universes') ||
   (/^\/api\/stars\/[^/]+$/.test(pathname) && pathname !== '/api/stars/similar')
 
 // 讀取資料：優先拿最新的並存一份；連不到電腦（或 Cloudflare 閘道錯誤）時改回傳上次的副本，並加標頭讓畫面知道是離線資料

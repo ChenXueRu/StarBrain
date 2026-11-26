@@ -95,6 +95,39 @@ export const migrations: string[] = [
   `
   ALTER TABLE records ADD COLUMN ai_answer TEXT;
   `,
+  // 關聯圖：概念（事件背後反覆出現的模式）把星體連在一起，另外可以手動連結兩顆星體。
+  // 既有的星系（層級 1）名稱轉成概念，原本歸在裡面的星體都掛上這個概念
+  `
+  CREATE TABLE concepts (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+  );
+  CREATE TABLE star_concepts (
+    star_id TEXT NOT NULL REFERENCES stars(id) ON DELETE CASCADE,
+    concept_id TEXT NOT NULL REFERENCES concepts(id) ON DELETE CASCADE,
+    PRIMARY KEY (star_id, concept_id)
+  );
+  CREATE INDEX idx_star_concepts_concept ON star_concepts(concept_id);
+  CREATE TABLE star_links (
+    id TEXT PRIMARY KEY,
+    a_id TEXT NOT NULL REFERENCES stars(id) ON DELETE CASCADE,
+    b_id TEXT NOT NULL REFERENCES stars(id) ON DELETE CASCADE,
+    note TEXT,
+    created_at TEXT NOT NULL,
+    CHECK (a_id < b_id),
+    UNIQUE (a_id, b_id)
+  );
+  INSERT OR IGNORE INTO concepts (id, name, created_at, updated_at)
+    SELECT id, name, created_at, updated_at FROM star_groups
+    WHERE level = 1 AND id IN (SELECT group_id FROM stars WHERE group_id IS NOT NULL)
+    ORDER BY created_at, id;
+  INSERT OR IGNORE INTO star_concepts (star_id, concept_id)
+    SELECT s.id, c.id FROM stars s
+    JOIN star_groups g ON g.id = s.group_id AND g.level = 1
+    JOIN concepts c ON c.name = g.name;
+  `,
 ]
 
 export const SCHEMA_VERSION = migrations.length
@@ -103,6 +136,8 @@ export function openDb(path: string): DatabaseSync {
   const db = new DatabaseSync(path)
   db.exec('PRAGMA journal_mode = WAL')
   db.exec('PRAGMA foreign_keys = ON')
+  // 別的程式（例如 DB Browser）同時開著資料庫時，等一下再寫，不要直接回 SQLITE_BUSY
+  db.exec('PRAGMA busy_timeout = 5000')
   try {
     migrate(db)
   } catch (err) {

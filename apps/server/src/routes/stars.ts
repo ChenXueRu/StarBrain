@@ -51,7 +51,7 @@ function evaluator(db: DatabaseSync, starId?: string) {
 }
 
 // 星體加上推算出來的等級、亮暗與各項次數（recordCount 也在其中），列表、詳細與快速紀錄共用
-function listStars(db: DatabaseSync): Row[] {
+export function listStars(db: DatabaseSync): Row[] {
   const evaluate = evaluator(db)
   return db
     .prepare('SELECT * FROM stars ORDER BY created_at, id')
@@ -119,7 +119,10 @@ export function starsRoutes(db: DatabaseSync) {
     const records = db
       .prepare('SELECT * FROM records WHERE star_id = ? ORDER BY occurred_at, created_at, id')
       .all(star.id as string)
-    return c.json({ ...star, records: records.map((row) => ({ ...toJson(row), kind: kindOf.get(row.id as string) })) })
+    const concepts = db
+      .prepare('SELECT c.id, c.name FROM concepts c JOIN star_concepts sc ON sc.concept_id = c.id WHERE sc.star_id = ? ORDER BY c.name')
+      .all(star.id as string)
+    return c.json({ ...star, concepts, records: records.map((row) => ({ ...toJson(row), kind: kindOf.get(row.id as string) })) })
   })
 
   app.patch('/:id', async (c) => {

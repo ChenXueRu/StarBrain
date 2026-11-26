@@ -9,7 +9,8 @@
     "start": "node dist/index.js",
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "typecheck": "tsc --noEmit",
-    "eval:parse": "node --import tsx src/ai/parse.eval.ts"
+    "eval:parse": "node --import tsx src/ai/parse.eval.ts",
+    "import:playbook": "node --import tsx src/universes/import.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.1.0",

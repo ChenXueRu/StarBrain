@@ -54,7 +54,17 @@ export type StarRecord = EntryRecord & {
 
 export type RecordChanges = { mindset?: string | null; mindsetFrameworks?: string[] }
 
-export type StarDetail = Star & { records: StarRecord[] }
+export type Concept = { id: string; name: string }
+export type StarDetail = Star & { records: StarRecord[]; concepts: Concept[] }
+
+// 關聯圖：事件（星體）因共同的概念相連，links 是手動連結
+export type GraphStar = Star & { conceptIds: string[] }
+// detail：跳到主題的清單裡多顯示的說明（匯入的宇宙用）
+export type GraphConcept = Concept & { starCount: number; detail?: string }
+export type StarLink = { id: string; aId: string; bId: string; note: string | null; createdAt: string }
+export type Graph = { stars: GraphStar[]; concepts: GraphConcept[]; links: StarLink[] }
+// 相似事件：shared 是共用的概念名稱，record 是它最新的一筆紀錄（沒有紀錄時是 null）
+export type RelatedStar = { star: Star; shared: string[]; linked: boolean; record: StarRecord | null }
 
 export type StarChanges = {
   topic?: string
@@ -74,7 +84,6 @@ export type Group = {
   childCount: number
 }
 
-export type StarRules = { maxGrade: number; recordsPerGrade: number }
 export type Settings = Record<string, unknown>
 
 export type EntryInput = {
@@ -191,42 +200,6 @@ export type AiDraft = {
   aiAnswer?: string | null
 }
 
-// 為已有產出的星體建議星系（不寫入資料庫）；沒有產出時全部是 null
-export type ClassifyResult = {
-  groupId: string | null
-  newGroupName: string | null
-  newGroupParentId: string | null
-  altGroupId: string | null
-  newClusterName: string | null
-  newClusterParentId: string | null
-}
-
-// 整理宇宙的建議，由使用者逐項套用
-export type Suggestion =
-  | { kind: 'unassign'; starId: string; topic: string; reason: string }
-  | {
-      kind: 'move'
-      starId: string
-      topic: string
-      fromGroupId: string | null
-      toGroupId: string | null
-      newGroupName: string | null
-      newGroupParentId: string | null
-      reason: string
-    }
-  | { kind: 'renameGroup'; groupId: string; from: string; name: string; level: number; reason: string }
-  | {
-      kind: 'moveGroup'
-      groupId: string
-      name: string
-      level: number
-      toParentId: string | null
-      newParentName: string | null
-      newParentParentId: string | null
-      reason: string
-    }
-  | { kind: 'mergeGroup'; fromGroupId: string; toGroupId: string; reason: string }
-
 export type BackupItem = { name: string; size: number; createdAt: string }
 export type BackupInfo = { dir: string; keep: number; items: BackupItem[] }
 export type ImportCounts = {
@@ -330,12 +303,21 @@ export const listRecords = (range: { from?: string; to?: string } = {}) => {
 }
 export const createEntry = (input: EntryInput) => request<EntryResult>('POST', '/api/entries', input)
 
-export const listGroups = () => request<Group[]>('GET', '/api/groups')
-export const createGroup = (input: { level: number; name: string; parentId?: string | null }) =>
-  request<Group>('POST', '/api/groups', input)
-export const updateGroup = (id: string, changes: { name?: string; parentId?: string | null }) =>
-  request<Group>('PATCH', `/api/groups/${id}`, changes)
-export const deleteGroup = (id: string) => request<void>('DELETE', `/api/groups/${id}`)
+export const getGraph = () => request<Graph>('GET', '/api/graph')
+export const getRelated = (starId: string) => request<RelatedStar[]>('GET', `/api/graph/stars/${starId}/related`)
+// 以這份名稱清單取代星體的概念（沒有的概念會新增）
+export const setStarConcepts = (starId: string, names: string[]) =>
+  request<Concept[]>('PUT', `/api/graph/stars/${starId}/concepts`, { names })
+// 改名；改成已有的名稱就是合併
+export const renameConcept = (id: string, name: string) => request<Concept>('PATCH', `/api/graph/concepts/${id}`, { name })
+export const deleteConcept = (id: string) => request<void>('DELETE', `/api/graph/concepts/${id}`)
+export const createLink = (aId: string, bId: string, note?: string) => request<StarLink>('POST', '/api/graph/links', { aId, bId, note })
+export const deleteLink = (id: string) => request<void>('DELETE', `/api/graph/links/${id}`)
+// 請 AI 替星體標上概念（直接寫入），回傳星體目前的概念
+// 思維決策比較：AI 從幾件事最新的紀錄裡找盲區
+export type CompareAdvice = { pattern: string; difference: string; next: string }
+export const compareWithAi = (starIds: string[]) => request<CompareAdvice>('POST', '/api/ai/compare', { starIds })
+export const suggestConceptsWithAi = (starId: string) => request<Concept[]>('POST', `/api/ai/concepts/${starId}`)
 
 export const getSettings = () => request<Settings>('GET', '/api/settings')
 export const saveSettings = (changes: Settings) => request<Settings>('PUT', '/api/settings', changes)
@@ -353,11 +335,6 @@ export const saveInbox = (input: { url: string | null; putToken: string | null; 
   request<InboxInfo>('PUT', '/api/inbox', input)
 export const syncInboxNow = () => request<InboxSyncResult>('POST', '/api/inbox/sync')
 
-export const getMindsetFrameworks = () => request<string[]>('GET', '/api/settings/mindset-frameworks')
-export const saveMindsetFrameworks = (list: string[]) => saveSettings({ mindsetFrameworks: list })
-// 改名會同步更新既有紀錄；回傳新的清單
-export const renameMindsetFramework = (from: string, to: string) =>
-  request<string[]>('POST', '/api/settings/mindset-frameworks/rename', { from, to })
 export const updateRecord = (id: string, changes: RecordChanges) => request<unknown>('PATCH', `/api/records/${id}`, changes)
 
 export const listIdeas =() => request<Idea[]>('GET', '/api/ideas')
@@ -384,11 +361,11 @@ export const getAiConfig = () => request<AiConfig>('GET', '/api/ai/config')
 export const saveAiKeys = (keys: Partial<Record<AiKeyProvider, string | null>>) =>
   request<AiConfig>('PUT', '/api/ai/keys', keys)
 export const testAi = () => request<{ ok: true; model: string }>('POST', '/api/ai/test')
-export const parseWithAi = (text: string) => request<AiDraft>('POST', '/api/ai/parse', { text })
+// 只整理、不追問；要追問由使用者自己按
+export const parseWithAi = (text: string) => request<AiDraft>('POST', '/api/ai/parse', { text, followUp: false })
 // 匯入 AI 對話：使用者的話整理進節點，AI 的回答摘要成 aiAnswer；還不會寫入資料庫
-export const importChat = (conversation: string) => request<AiDraft>('POST', '/api/ai/import-chat', { conversation })
-export const classifyStarWithAi = (starId: string) => request<ClassifyResult>('POST', `/api/ai/classify-star/${starId}`)
-export const tidyWithAi = () => request<{ suggestions: Suggestion[] }>('POST', '/api/ai/tidy')
+export const importChat = (conversation: string) =>
+  request<AiDraft>('POST', '/api/ai/import-chat', { conversation, followUp: false })
 export const getFollowUp = (input: { text: string; problem: string; nodes: AiNodes; skip: FollowUpField[]; aiAnswer?: string }) =>
   request<{ followUp: AiFollowUp | null }>('POST', '/api/ai/follow-up', input)
 // 本機服務目前可用的模型；連不上時 models 是空的並附上 error
@@ -420,3 +397,64 @@ export type WeeklyReview = {
 }
 export const getReview = (days: number) => request<Review>('GET', `/api/review?days=${days}`)
 export const getWeeklyReview = () => request<WeeklyReview>('GET', '/api/review/weekly')
+
+// 匯入的唯讀宇宙（例如推理手冊）；格式和伺服器的 universes/playbook.ts 相同
+export type UniverseEntryKind = 'HP' | 'HE' | 'U'
+export type UniverseEntry = {
+  id: string
+  kind: UniverseEntryKind
+  title: string
+  summary: string
+  version: string
+  body: string
+  nature: string
+  cardIds: string[]
+  related: string[]
+  supplements: { title: string; version: string; body: string }[]
+}
+export type UniverseSource = {
+  title: string
+  playbookVersion: string
+  playbookBuiltAt: string
+  cardsBuiltAt: string
+  cardsUpdated: string
+  episodeCount: number
+  files: { path: string; sha256: string }[]
+}
+export type Universe = {
+  format: number
+  id: string
+  title: string
+  derived: string
+  importedAt: string
+  source: UniverseSource
+  notes: { nature: string; citedNature: string; markers: { mark: string; meaning: string }[] }
+  entries: UniverseEntry[]
+  versions: { version: string; entryIds: string[]; cases: { id: string; title: string }[] }[]
+  trials: { title: string; result: string }[]
+  cardCount: number
+}
+export type UniverseSummary = Pick<Universe, 'id' | 'title' | 'importedAt' | 'source' | 'cardCount'> & { entryCount: number }
+export type UniverseCard = {
+  id: string
+  episode: number
+  sourceId: string
+  publicationDate: string
+  start: number
+  end: number
+  summary: string
+  summaryNature: string
+  claimType: string
+  tags: string[]
+  conditions: string
+  uncertainties: string
+  verification: string
+  reviewStatus: string | null
+  support: string
+  alternative: string
+  refutation: string
+}
+export const listUniverses = () => request<UniverseSummary[]>('GET', '/api/universes')
+export const getUniverse = (id: string) => request<Universe>('GET', `/api/universes/${encodeURIComponent(id)}`)
+export const getUniverseCard = (id: string, cardId: string) =>
+  request<UniverseCard>('GET', `/api/universes/${encodeURIComponent(id)}/cards/${encodeURIComponent(cardId)}`)

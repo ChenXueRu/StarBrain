@@ -1,26 +1,6 @@
-import type { EntryChange, FollowUpField, RecordKind, Settings, StarRules } from './api'
-
-export const DEFAULT_STAR_RULES: StarRules = { maxGrade: 6, recordsPerGrade: 1 }
-// 群組層級名稱固定：1 星系、2 星系團、3 超星系團
-export const LEVEL_NAMES = ['星系', '星系團', '超星系團']
-
-const NUMERALS = ['', '', '二', '三', '四', '五', '六', '七', '八', '九', '十']
-
-// 1 → 初星體，2 → 二等星 … 10 → 十等星
-export const gradeName = (grade: number) => (grade <= 1 ? '初星體' : `${NUMERALS[Math.min(grade, 10)]}等星`)
+import type { FollowUpField, RecordKind } from './api'
 
 export const KIND_LABEL: Record<RecordKind, string> = { fast: '快思考', slow: '慢思考', incubating: '背景思考中' }
-
-const isRuleValue = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 1 && (value as number) <= 10
-
-// 設定缺少或無效時用預設值，和後端的規則一致
-export function readStarRules(settings: Settings): StarRules {
-  const raw = settings.starRules as Partial<Record<keyof StarRules, unknown>> | null | undefined
-  return {
-    maxGrade: isRuleValue(raw?.maxGrade) ? raw.maxGrade : DEFAULT_STAR_RULES.maxGrade,
-    recordsPerGrade: isRuleValue(raw?.recordsPerGrade) ? raw.recordsPerGrade : DEFAULT_STAR_RULES.recordsPerGrade,
-  }
-}
 
 type ClassifyInput = {
   viewpoint?: string | null
@@ -48,55 +28,10 @@ export function nextBlankField(nodes: Record<FollowUpField, string> & { mindsetF
   return FOLLOW_UP_ORDER.find((field) => !skip.includes(field) && !filled(field)) ?? null
 }
 
-// 軌道圖要顯示的五個階段內容；觀點同時代表結論，思維包含框架名稱
-export type OrbitContent = {
-  problem: string
-  awareness: string
-  idea: string
-  mindset: string
-  thinking: string
-  viewpoint: string
-}
-
-type OrbitSource = ClassifyInput & { problem?: string | null; awareness?: string | null; idea?: string | null }
-
-const joinParts = (parts: (string | null | undefined)[], separator: string) =>
-  parts
-    .map((part) => (part ?? '').trim())
-    .filter((part) => part !== '')
-    .join(separator)
-
-export function orbitContent(record: OrbitSource): OrbitContent {
-  return {
-    problem: (record.problem ?? '').trim(),
-    awareness: (record.awareness ?? '').trim(),
-    idea: (record.idea ?? '').trim(),
-    mindset: joinParts([record.mindsetFrameworks?.join('、'), record.mindset], '｜'),
-    thinking: (record.thinking ?? '').trim(),
-    viewpoint: joinParts([record.viewpoint, record.conclusion], '\n'),
-  }
-}
-
 export function formatDateTime(iso: string) {
   const date = new Date(iso)
   const pad = (value: number) => String(value).padStart(2, '0')
   return `${date.getFullYear()}/${pad(date.getMonth() + 1)}/${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`
-}
-
-// 存檔後的提示訊息
-export function entryMessage(topic: string, isNewStar: boolean, change: EntryChange) {
-  if (isNewStar) return `誕生新的初星體「${topic}」${change.litAfter ? '，已點亮' : ''}`
-  let text: string
-  if (change.kind === 'slow') {
-    if (change.gradeAfter > change.gradeBefore) text = `「${topic}」升級為${gradeName(change.gradeAfter)}`
-    else if (change.gradeAfter >= change.maxGrade) text = `已記錄到「${topic}」，已是最高等級`
-    else text = `已記錄到「${topic}」：這次是慢思考`
-  } else if (change.kind === 'fast') {
-    text = `已記錄到「${topic}」：這次是快思考`
-  } else {
-    text = `已記錄到「${topic}」：先放在背景思考`
-  }
-  return !change.litBefore && change.litAfter ? `${text}，星體點亮了` : text
 }
 
 // ---- 時間線：範圍、分組與密度圖（一律用裝置的本地時區） ----

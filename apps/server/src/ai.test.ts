@@ -1560,6 +1560,52 @@ describe('星系歸類規則', () => {
     assert.equal((await call('POST', '/api/ai/classify-star/nope')).status, 404)
   })
 
+  test('concepts：AI 建議的概念直接加到星體上，沿用既有名稱、去重、最多三個；沒啟用 AI 400', async () => {
+    const { answers, sent, call, useOllama } = setupAnswers()
+    const star = (await call('POST', '/api/entries', { problem: '報告被退回', idea: '他沒看懂', conclusion: '改版後通過' })).body.star
+    const other = (await call('POST', '/api/entries', { problem: '客戶需求誤解' })).body.star
+    await call('PUT', `/api/graph/stars/${other.id}/concepts`, { names: ['溝通落差'] })
+    assert.equal((await call('POST', `/api/ai/concepts/${star.id}`)).status, 400)
+    await useOllama()
+
+    answers.push({ concepts: ['溝通落差', ' 溝通落差 ', '先入為主', '', 'a', 'b'] })
+    const res = await call('POST', `/api/ai/concepts/${star.id}`)
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body.map((c: Json) => c.name), ['a', '先入為主', '溝通落差'])
+    const prompt = promptOf(sent[0])
+    assert.ok(prompt.includes('- 溝通落差'))
+    assert.ok(prompt.includes('問題：報告被退回｜想法：他沒看懂｜結論：改版後通過'))
+
+    // 再跑一次是加上去，不會蓋掉原有的
+    answers.push({ concepts: ['時間壓力'] })
+    assert.deepEqual((await call('POST', `/api/ai/concepts/${star.id}`)).body.map((c: Json) => c.name), ['a', '先入為主', '時間壓力', '溝通落差'])
+    assert.equal((await call('GET', '/api/graph')).body.concepts.find((c: Json) => c.name === '溝通落差').starCount, 2)
+    assert.equal((await call('POST', '/api/ai/concepts/nope')).status, 404)
+  })
+
+  test('compare：把每件事最新的紀錄與結果交給 AI，回傳三句話；不到兩件有紀錄、沒啟用 AI 都是 400', async () => {
+    const { answers, sent, call, useOllama } = setupAnswers()
+    const a = (await call('POST', '/api/entries', { problem: '報告被退回', idea: '他沒看懂', conclusion: '改版後通過', outcome: 'success' })).body.star
+    const b = (await call('POST', '/api/entries', { problem: '客戶需求誤解', thinking: '列了三種可能', conclusion: '重做', outcome: 'failure' })).body.star
+    assert.equal((await call('POST', '/api/ai/compare', { starIds: [a.id, b.id] })).status, 400)
+    await useOllama()
+
+    answers.push({ pattern: ' 你都先假設對方的問題 ', difference: '成功那次有改寫', next: 'x'.repeat(500) })
+    const res = await call('POST', '/api/ai/compare', { starIds: [a.id, b.id, a.id] })
+    assert.equal(res.status, 200)
+    assert.equal(res.body.pattern, '你都先假設對方的問題')
+    assert.equal(res.body.difference, '成功那次有改寫')
+    assert.equal(Array.from(res.body.next as string).length, 201)
+    const prompt = promptOf(sent[0])
+    assert.ok(prompt.includes('事件 1：報告被退回（結果：成功）\n- 起因：報告被退回\n- 第一念頭：他沒看懂\n- 行動與結果：改版後通過'))
+    assert.ok(prompt.includes('事件 2：客戶需求誤解（結果：未成功）'))
+    assert.ok(!prompt.includes('事件 3'))
+
+    assert.equal((await call('POST', '/api/ai/compare', { starIds: [a.id] })).status, 400)
+    assert.equal((await call('POST', '/api/ai/compare', { starIds: [a.id, a.id] })).status, 400)
+    assert.equal((await call('POST', '/api/ai/compare', { starIds: [a.id, 'nope'] })).status, 404)
+  })
+
   test('tidy：沒有產出卻在星系裡的星體直接建議移出；AI 建議的 id 經過驗證，無變動的丟掉', async () => {
     const { answers, sent, call, useOllama } = setupAnswers()
     await useOllama()

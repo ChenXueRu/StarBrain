@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bucketRecords, classifyRecord, dayKey, nextBlankField, orbitContent, rangeBounds, readStarRules } from './starUtils'
+import { bucketRecords, classifyRecord, dayKey, nextBlankField, rangeBounds } from './starUtils'
 
 test('classifyRecord：觀點與結論都沒有 → 背景思考中', () => {
   assert.equal(classifyRecord({}), 'incubating')
@@ -13,18 +13,6 @@ test('classifyRecord：有觀點或結論，再看有沒有思維或思考', () 
   assert.equal(classifyRecord({ conclusion: '買了', thinking: '比較過' }), 'slow')
   assert.equal(classifyRecord({ viewpoint: '先做', mindset: '換位' }), 'slow')
   assert.equal(classifyRecord({ viewpoint: '先做', mindsetFrameworks: ['正反比較'] }), 'slow')
-})
-
-test('orbitContent：思維合併框架與文字，觀點合併結論', () => {
-  const content = orbitContent({ problem: '問題', mindset: '補充', mindsetFrameworks: ['A', 'B'], viewpoint: '觀點', conclusion: '結論' })
-  assert.equal(content.mindset, 'A、B｜補充')
-  assert.equal(content.viewpoint, '觀點\n結論')
-  assert.equal(content.awareness, '')
-})
-
-test('readStarRules：讀 recordsPerGrade，無效時用預設值', () => {
-  assert.deepEqual(readStarRules({ starRules: { maxGrade: 4, recordsPerGrade: 3 } }), { maxGrade: 4, recordsPerGrade: 3 })
-  assert.deepEqual(readStarRules({}), { maxGrade: 6, recordsPerGrade: 1 })
 })
 
 test('nextBlankField：依節點順序找第一個空的，跳過的略過，思維框架算有內容', () => {

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { afterEach, describe, test } from 'node:test'
-import { knownStar, prefetchStar, rememberUniverse, takeStarDetail } from './starCache'
+import { knownStar, prefetchStar, rememberStars, takeStarDetail } from './starCache'
 
 const realFetch = globalThis.fetch
 let paths: string[] = []
@@ -38,8 +38,8 @@ describe('星體預先載入', () => {
     assert.equal(paths.length, 2)
   })
 
-  test('記得宇宙的星體清單', () => {
-    rememberUniverse([{ id: 's1', topic: '主題' } as never], [])
+  test('記得關聯圖的事件清單', () => {
+    rememberStars([{ id: 's1', topic: '主題' } as never])
     assert.equal(knownStar('s1')?.topic, '主題')
     assert.equal(knownStar('nope'), undefined)
   })

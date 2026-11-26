@@ -869,7 +869,7 @@ describe('ideas 主題', () => {
     await call('PATCH', `/api/ideas/${idea.id}`, { topic: '閱讀' })
     await make(call, '沒主題')
     const exported = (await call('GET', '/api/export')).body
-    assert.equal(exported.schemaVersion, 7)
+    assert.equal(exported.schemaVersion, 8)
     assert.deepEqual(exported.ideas.map((row: Json) => row.topic).sort(), [null, '閱讀'])
 
     const other = setup()
@@ -1294,7 +1294,7 @@ describe('export / import', () => {
     const res = await call('GET', '/api/export')
     assert.equal(res.status, 200)
     assert.equal(res.body.app, 'starbrain')
-    assert.equal(res.body.schemaVersion, 7)
+    assert.equal(res.body.schemaVersion, 8)
     assert.ok(Date.parse(res.body.exportedAt))
     assert.equal(res.body.categories.length, 1)
     assert.equal(res.body.groups.length, 2)
@@ -1348,7 +1348,7 @@ describe('export / import', () => {
     assert.equal(res.body.ideas, 0)
     assert.equal(res.body.stars, 2)
     const after = (await target.call('GET', '/api/export')).body
-    assert.equal(after.schemaVersion, 7)
+    assert.equal(after.schemaVersion, 8)
     assert.deepEqual(after.ideas, [])
   })
 
@@ -1365,7 +1365,7 @@ describe('export / import', () => {
     assert.equal(res.body.records, 2)
     assert.equal(res.body.ideas, 2)
     const after = (await target.call('GET', '/api/export')).body
-    assert.equal(after.schemaVersion, 7)
+    assert.equal(after.schemaVersion, 8)
     assert.ok([...after.records, ...after.ideas].every((row: Json) => row.clientRef === null))
   })
 
@@ -1406,7 +1406,7 @@ describe('export / import', () => {
     }
     const bad: Json[] = [
       mutate((d) => (d.app = 'other')),
-      mutate((d) => (d.schemaVersion = 8)),
+      mutate((d) => (d.schemaVersion = 9)),
       mutate((d) => (d.schemaVersion = 0)),
       mutate((d) => delete d.records),
       mutate((d) => delete d.ideas),
@@ -1470,5 +1470,131 @@ describe('export / import', () => {
     }
     db.exec('DROP TRIGGER fail_record')
     assert.deepEqual(strip((await call('GET', '/api/export')).body), strip(before))
+  })
+})
+
+describe('graph（概念與連結）', () => {
+  const newStar = async (call: ReturnType<typeof setup>['call'], problem: string) =>
+    (await call('POST', '/api/entries', { problem })).body.star
+
+  test('設定概念：同名（不分大小寫）共用、取代時清掉沒人用的概念、關聯圖帶出 conceptIds', async () => {
+    const { call } = setup()
+    const a = await newStar(call, '報告被退回')
+    const b = await newStar(call, '客戶需求誤解')
+    const set = await call('PUT', `/api/graph/stars/${a.id}/concepts`, { names: ['溝通落差', 'Deadline'] })
+    assert.equal(set.status, 200)
+    assert.deepEqual(set.body.map((c: Json) => c.name), ['Deadline', '溝通落差'])
+    await call('PUT', `/api/graph/stars/${b.id}/concepts`, { names: ['溝通落差', 'deadline', ' '.repeat(0) + '時間壓力'] })
+
+    const graph = (await call('GET', '/api/graph')).body
+    assert.deepEqual(graph.concepts.map((c: Json) => [c.name, c.starCount]), [['Deadline', 2], ['時間壓力', 1], ['溝通落差', 2]])
+    const starA = graph.stars.find((s: Json) => s.id === a.id)
+    assert.equal(starA.conceptIds.length, 2)
+    assert.deepEqual(graph.links, [])
+
+    // 星體詳細內容也帶概念
+    assert.deepEqual((await call('GET', `/api/stars/${a.id}`)).body.concepts.map((c: Json) => c.name), ['Deadline', '溝通落差'])
+
+    // 取代成空清單：只剩 b 用到的概念
+    await call('PUT', `/api/graph/stars/${b.id}/concepts`, { names: [] })
+    assert.deepEqual((await call('GET', '/api/graph')).body.concepts.map((c: Json) => c.name), ['Deadline', '溝通落差'])
+
+    assert.equal((await call('PUT', '/api/graph/stars/nope/concepts', { names: [] })).status, 404)
+    assert.equal((await call('PUT', `/api/graph/stars/${a.id}/concepts`, { names: ['x'.repeat(21)] })).status, 400)
+  })
+
+  test('概念改名、改成既有名稱時合併、刪除；刪掉星體後概念不再出現', async () => {
+    const { call } = setup()
+    const a = await newStar(call, 'a')
+    const b = await newStar(call, 'b')
+    const [x] = (await call('PUT', `/api/graph/stars/${a.id}/concepts`, { names: ['拖延'] })).body
+    const [y] = (await call('PUT', `/api/graph/stars/${b.id}/concepts`, { names: ['完美主義'] })).body
+
+    const renamed = await call('PATCH', `/api/graph/concepts/${x.id}`, { name: '拖延症' })
+    assert.equal(renamed.body.name, '拖延症')
+
+    const merged = await call('PATCH', `/api/graph/concepts/${x.id}`, { name: '完美主義' })
+    assert.equal(merged.body.id, y.id)
+    assert.deepEqual((await call('GET', '/api/graph')).body.concepts.map((c: Json) => [c.name, c.starCount]), [['完美主義', 2]])
+
+    assert.equal((await call('DELETE', `/api/stars/${a.id}`)).status, 204)
+    assert.deepEqual((await call('GET', '/api/graph')).body.concepts.map((c: Json) => c.starCount), [1])
+    assert.equal((await call('DELETE', `/api/graph/concepts/${y.id}`)).status, 204)
+    assert.deepEqual((await call('GET', '/api/graph')).body.concepts, [])
+    assert.equal((await call('PATCH', '/api/graph/concepts/nope', { name: 'x' })).status, 404)
+  })
+
+  test('手動連結：順序無關、不重複、不能連自己、刪星體時一併消失', async () => {
+    const { call } = setup()
+    const a = await newStar(call, 'a')
+    const b = await newStar(call, 'b')
+    const link = await call('POST', '/api/graph/links', { aId: b.id, bId: a.id, note: '處理方式相反' })
+    assert.equal(link.status, 201)
+    assert.ok(link.body.aId < link.body.bId)
+    assert.equal(link.body.note, '處理方式相反')
+    const again = await call('POST', '/api/graph/links', { aId: a.id, bId: b.id })
+    assert.equal(again.status, 200)
+    assert.equal(again.body.id, link.body.id)
+    assert.equal((await call('POST', '/api/graph/links', { aId: a.id, bId: a.id })).status, 400)
+    assert.equal((await call('POST', '/api/graph/links', { aId: a.id, bId: 'nope' })).status, 400)
+    assert.equal((await call('GET', '/api/graph')).body.links.length, 1)
+
+    await call('DELETE', `/api/stars/${b.id}`)
+    assert.deepEqual((await call('GET', '/api/graph')).body.links, [])
+    assert.equal((await call('DELETE', `/api/graph/links/${link.body.id}`)).status, 404)
+  })
+
+  test('匯出再匯入：概念與連結都還在；沒有這些欄位的舊備份也能匯入', async () => {
+    const { call } = setup()
+    const a = await newStar(call, 'a')
+    const b = await newStar(call, 'b')
+    await call('PUT', `/api/graph/stars/${a.id}/concepts`, { names: ['溝通落差'] })
+    await call('PUT', `/api/graph/stars/${b.id}/concepts`, { names: ['溝通落差'] })
+    await call('POST', '/api/graph/links', { aId: a.id, bId: b.id })
+    const exported = (await call('GET', '/api/export')).body
+    assert.equal(exported.concepts.length, 1)
+    assert.equal(exported.starConcepts.length, 2)
+    assert.equal(exported.links.length, 1)
+    const before = (await call('GET', '/api/graph')).body
+
+    const other = setup()
+    assert.equal((await other.call('POST', '/api/import', exported)).status, 200)
+    assert.deepEqual((await other.call('GET', '/api/graph')).body, before)
+
+    const { concepts: _c, starConcepts: _s, links: _l, ...old } = exported
+    old.schemaVersion = 7
+    assert.equal((await other.call('POST', '/api/import', old)).status, 200)
+    const graph = (await other.call('GET', '/api/graph')).body
+    assert.deepEqual([graph.concepts, graph.links], [[], []])
+
+    const broken = { ...exported, starConcepts: [{ starId: 'nope', conceptId: exported.concepts[0].id }] }
+    assert.equal((await other.call('POST', '/api/import', broken)).status, 400)
+  })
+})
+
+describe('graph：相似事件', () => {
+  test('共用概念、手動連結、主題相近的事件都列出，附最新一筆紀錄與快慢思考', async () => {
+    const { call } = setup()
+    const make = async (problem: string, extra: object = {}) => (await call('POST', '/api/entries', { problem, ...extra })).body.star
+    const me = await make('報告被主管退回')
+    const sharedTwo = await make('客戶需求誤解', { idea: '他說不清楚', conclusion: '照原樣重做', outcome: 'failure' })
+    const linked = await make('健身計畫中斷')
+    const similar = await make('報告被客戶退回')
+    await make('完全無關的事')
+    await call('PUT', `/api/graph/stars/${me.id}/concepts`, { names: ['溝通落差', '時間壓力'] })
+    await call('PUT', `/api/graph/stars/${sharedTwo.id}/concepts`, { names: ['溝通落差', '時間壓力'] })
+    await call('POST', '/api/graph/links', { aId: me.id, bId: linked.id })
+    // 同一件事再記一筆：對比用最新的那筆
+    await call('POST', '/api/entries', { starId: sharedTwo.id, problem: '又誤解一次', thinking: '先複述需求', conclusion: '一次通過', outcome: 'success' })
+
+    const res = await call('GET', `/api/graph/stars/${me.id}/related`)
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body.map((item: Json) => item.star.id), [sharedTwo.id, linked.id, similar.id])
+    assert.deepEqual(res.body[0].shared, ['時間壓力', '溝通落差'])
+    assert.equal(res.body[0].record.problem, '又誤解一次')
+    assert.equal(res.body[0].record.kind, 'slow')
+    assert.deepEqual([res.body[1].linked, res.body[1].shared], [true, []])
+    assert.equal(res.body[2].linked, false)
+    assert.equal((await call('GET', '/api/graph/stars/nope/related')).status, 404)
   })
 })

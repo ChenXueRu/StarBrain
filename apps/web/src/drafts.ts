@@ -4,6 +4,7 @@
 export const COMPOSER_DRAFT_KEY = 'starbrain:composer-draft'
 export const ASK_DRAFT_KEY = 'starbrain:ask-draft'
 export const IMPORT_DRAFT_KEY = 'starbrain:import-draft'
+export const IDEA_DRAFT_KEY = 'starbrain:idea-quick-draft'
 
 export function readDraft(key: string, maxLength = Infinity): string {
   try {

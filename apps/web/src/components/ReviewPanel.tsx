@@ -96,12 +96,8 @@ export function ReviewPanel({ open, onClose, onOpenStar, refreshKey, aiEnabled }
           <p>共 {weekly.current.records} 筆紀錄（上週 {weekly.previous.records}）</p>
           <p>慢思考 {weekly.current.slow}（上週 {weekly.previous.slow}）</p>
           <p>快思考 {weekly.current.fast}（上週 {weekly.previous.fast}）</p>
-          <h4>新星誕生 · {weekly.newStars.length}</h4>
+          <h4>新的事件 · {weekly.newStars.length}</h4>
           {weekly.newStars.map((star) => <button className="review__link" key={star.starId} onClick={() => openStar(star.starId)}>{star.topic}</button>)}
-          <h4>新點亮 · {weekly.newlyLit.length}</h4>
-          {weekly.newlyLit.map((star) => <button className="review__link" key={star.starId} onClick={() => openStar(star.starId)}>{star.topic}</button>)}
-          <h4>星體升等 · {weekly.gradeUps.length}</h4>
-          {weekly.gradeUps.map((star) => <button className="review__link" key={star.starId} onClick={() => openStar(star.starId)}>{star.topic} · 升到 {star.to} 等</button>)}
           <p>快思考失敗 {weekly.fastFailures} 次</p>
         </>}
         {aiEnabled && <>
@@ -118,10 +114,6 @@ export function ReviewPanel({ open, onClose, onOpenStar, refreshKey, aiEnabled }
           <h3>快慢思考比例</h3>
           {review.totals.slow + review.totals.fast === 0 ? <p className="panel__hint">這段期間還沒有快慢思考的紀錄</p> : <Ratio slow={review.totals.slow} fast={review.totals.fast} />}
           <p className="panel__hint">另有 {review.totals.incubating} 筆背景思考中</p>
-          {/* 只有背景思考中的星系團沒有快慢可比，不畫比例條 */}
-          {review.byCluster.filter((cluster) => cluster.slow + cluster.fast > 0).map((cluster) => <div className="review__category" key={cluster.clusterId ?? 'unclustered'}>
-            <h4>{cluster.name}</h4><Ratio slow={cluster.slow} fast={cluster.fast} />
-          </div>)}
           <h4>依時間（{review.byTime.unit === 'day' ? '每日' : '每週，週一開始'}）</h4>
           <div className="review__chart" aria-label="快慢思考時間分布">
             {review.byTime.buckets.map((bucket) => <div className="review__column" key={bucket.start} title={`${bucket.start}：慢思考 ${bucket.slow}、快思考 ${bucket.fast}、背景思考中 ${bucket.incubating}`}>
@@ -149,11 +141,6 @@ export function ReviewPanel({ open, onClose, onOpenStar, refreshKey, aiEnabled }
           <h3>已內化的技能</h3><p className="panel__hint">快思考＋成功</p>
           {!review.internalized.length && <p className="panel__hint">這段期間還沒有快思考成功的紀錄</p>}
           <ul className="review__list">{review.internalized.map((star) => <li key={star.starId}><button className="review__item" onClick={() => openStar(star.starId)}><strong>{star.topic}</strong><span>成功 {star.fastSuccess} 次</span></button></li>)}</ul>
-        </section>
-        <section className="review__section">
-          <h3>長期黯淡的星系</h3><p className="panel__hint">依全部歷史紀錄判斷</p>
-          {!review.dimGalaxies.length && <p className="panel__hint">沒有長期黯淡的星系</p>}
-          <ul className="review__list">{review.dimGalaxies.map((group) => <li className="review__item" key={group.groupId}><strong>{group.name}</strong><span>{group.starCount} 顆星體 · 黯淡 {Math.floor((new Date(review.to).getTime() - new Date(group.since).getTime()) / 86400000)} 天</span></li>)}</ul>
         </section>
       </>}
     </aside>

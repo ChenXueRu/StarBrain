@@ -1,37 +1,44 @@
-import { CalendarClock, ChartNoAxesColumn, CloudOff, Lightbulb, Network, Settings } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { BookOpen, CalendarClock, ChartNoAxesColumn, CloudOff, Columns3, Lightbulb, Settings } from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
-  classifyStarWithAi,
-  createGroup,
   getAiConfig,
   getInbox,
-  getMindsetFrameworks,
+  getUniverse,
   isShowingCache,
-  listGroups,
+  listUniverses,
   listIdeas,
   subscribeOffline,
+  suggestConceptsWithAi,
   updateIdea,
-  updateStar,
 } from './api'
-import type { ClassifyResult, EntryResult, Idea, Star } from './api'
-import { ClassifyPrompt } from './components/ClassifyPrompt'
-import type { GalaxyPick } from './components/GalaxyChoice'
+import type { EntryResult, Idea, Universe, UniverseSummary } from './api'
+import { ComparePanel } from './components/ComparePanel'
+import type { CompareSource } from './components/ComparePanel'
 import { Composer } from './components/Composer'
+import { GraphView } from './components/GraphView'
 import type { IdeaSeed, ImportSeed } from './components/Composer'
 import { IdeasPanel } from './components/IdeasPanel'
 import { ReviewPanel } from './components/ReviewPanel'
 import { SettingsPanel } from './components/SettingsPanel'
 import { StarPanel } from './components/StarPanel'
-import { STRUCTURE_CHANGED_EVENT } from './components/TidySection'
 import { TimelinePanel } from './components/TimelinePanel'
-import { Universe } from './components/Universe'
+import { UniverseCardPanel } from './components/UniverseCardPanel'
+import { UniverseEntryPanel } from './components/UniverseEntryPanel'
+import { UniversePanel } from './components/UniversePanel'
 import { saveInboxCache } from './inbox'
 import { RELAYED_MESSAGE, flushOutbox, queuedMessage, useOutbox } from './outbox'
 import { readSharedText, stripShareParams } from './shareTarget'
 import { prefetchStar } from './starCache'
-import { entryMessage } from './starUtils'
+import { MINE, readUniverseId, saveUniverseId, universeGraph } from './universe'
 
 type ServerStatus = 'checking' | 'online' | 'offline'
+
+// 匯入的宇宙的圖例：顏色沿用我的宇宙那一套
+const UNIVERSE_LEGEND = [
+  { key: '' as const, label: '模式' },
+  { key: 'lit' as const, label: '使用方式' },
+  { key: 'warn' as const, label: '反例' },
+]
 type Toast = { id: number; message: string; error: boolean }
 
 const STATUS_LABEL: Record<ServerStatus, string> = {
@@ -44,31 +51,27 @@ export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [ideasOpen, setIdeasOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
-  const [structureOpen, setStructureOpen] = useState(false)
   const [timelineOpen, setTimelineOpen] = useState(false)
   const [aiEnabled, setAiEnabled] = useState(false)
   const [seed, setSeed] = useState<IdeaSeed | null>(null)
   const [importSeed, setImportSeed] = useState<ImportSeed | null>(null)
   const [ideas, setIdeas] = useState<Idea[]>([])
   const [status, setStatus] = useState<ServerStatus>('checking')
-  const [frameworks, setFrameworks] = useState<string[]>([])
   const [refreshKey, setRefreshKey] = useState(0)
   const [starId, setStarId] = useState<string | null>(null)
+  // 正在並排對比相似事件的那件事
+  const [compare, setCompare] = useState<CompareSource | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
-  // 自動歸類遇到新星系：等使用者選好才動資料
-  const [classifyAsk, setClassifyAsk] = useState<{
-    star: Star
-    name: string
-    parentId: string | null
-    // 有新星系團時，parentName 是它要掛的超星系團名稱
-    parentName: string | null
-    clusterName: string | null
-    clusterParentId: string | null
-    altId: string | null
-    altName: string | null
-  } | null>(null)
-  const [classifyBusy, setClassifyBusy] = useState(false)
   const toastTimer = useRef<number>(undefined)
+  // 多宇宙：我的宇宙（可以記錄）與匯入的唯讀宇宙（例如推理手冊）
+  const [universes, setUniverses] = useState<UniverseSummary[]>([])
+  const [universeId, setUniverseId] = useState(readUniverseId)
+  const [universe, setUniverse] = useState<Universe | null>(null)
+  const [universeError, setUniverseError] = useState('')
+  const [entryId, setEntryId] = useState<string | null>(null)
+  const [cardId, setCardId] = useState<string | null>(null)
+  const [indexOpen, setIndexOpen] = useState(false)
+  const inUniverse = universeId !== MINE
 
   // 啟動時、回到前景、網路恢復時，以及每 60 秒檢查一次後端
   useEffect(() => {
@@ -99,19 +102,6 @@ export function App() {
       .catch(() => {})
   }, [status])
 
-  // 思維框架清單由 App 持有，輸入框、星體面板與設定面板共用
-  const reloadFrameworks = useCallback(async () => {
-    try {
-      setFrameworks(await getMindsetFrameworks())
-    } catch {
-      // 後端未連線時維持現有清單，狀態燈已經會顯示
-    }
-  }, [])
-
-  useEffect(() => {
-    void reloadFrameworks()
-  }, [reloadFrameworks])
-
   const reloadIdeas = useCallback(async () => {
     try {
       setIdeas(await listIdeas())
@@ -137,6 +127,55 @@ export function App() {
     void reloadAiConfig()
   }, [reloadAiConfig])
 
+  // 連得上時取得匯入的宇宙清單；記住的宇宙已經不在了就回到我的宇宙
+  useEffect(() => {
+    if (status !== 'online') return
+    listUniverses()
+      .then((list) => {
+        setUniverses(list)
+        setUniverseId((id) => (id === MINE || list.some((item) => item.id === id) ? id : MINE))
+      })
+      .catch(() => {})
+  }, [status])
+
+  useEffect(() => {
+    setUniverse(null)
+    setUniverseError('')
+    if (universeId === MINE) return
+    let ignore = false
+    getUniverse(universeId)
+      .then((data) => !ignore && setUniverse(data))
+      .catch((err) => !ignore && setUniverseError(err instanceof Error ? err.message : '無法載入這個宇宙'))
+    return () => {
+      ignore = true
+    }
+  }, [universeId])
+
+  const universeData = useMemo(() => (universe ? universeGraph(universe) : undefined), [universe])
+
+  const switchUniverse = (id: string) => {
+    saveUniverseId(id)
+    setUniverseId(id)
+    setEntryId(null)
+    setCardId(null)
+    setIndexOpen(false)
+    setTimelineOpen(false)
+    setIdeasOpen(false)
+    setSettingsOpen(false)
+    setReviewOpen(false)
+    setCompare(null)
+    setStarId(null)
+  }
+  const openEntry = useCallback((id: string) => {
+    setIndexOpen(false)
+    setSettingsOpen(false)
+    setCardId(null)
+    setEntryId(id)
+  }, [])
+  const closeEntry = useCallback(() => setEntryId(null), [])
+  const closeCard = useCallback(() => setCardId(null), [])
+  const closeIndex = useCallback(() => setIndexOpen(false), [])
+
   // 每次打開收件匣都重抓一次，常駐的 PWA 才不會看到舊資料
   useEffect(() => {
     if (ideasOpen) void reloadIdeas()
@@ -161,22 +200,23 @@ export function App() {
     window.history.replaceState(null, '', url.pathname + stripShareParams(url.search) + url.hash)
   }, [])
 
-  const openPanel = (panel: 'ideas' | 'settings' | 'review' | 'structure' | 'timeline') => {
+  const openPanel = (panel: 'ideas' | 'settings' | 'review' | 'timeline') => {
     setTimelineOpen(panel === 'timeline')
     setIdeasOpen(panel === 'ideas')
     setSettingsOpen(panel === 'settings')
     setReviewOpen(panel === 'review')
-    setStructureOpen(panel === 'structure')
     setStarId(null)
+    setEntryId(null)
+    setIndexOpen(false)
   }
-  // 只用到 setState，所以參照固定：宇宙（memo）與它底下幾百顆星不會因為開關面板而重繪
+  // 只用到 setState，所以參照固定：關聯圖（memo）不會因為開關面板而重繪
   const openStar = useCallback((id: string) => {
     prefetchStar(id) // 面板一掛上就接手，不必等面板繪出來才開始抓
     setTimelineOpen(false)
     setIdeasOpen(false)
     setSettingsOpen(false)
     setReviewOpen(false)
-    setStructureOpen(false)
+    setCompare(null)
     setStarId(id)
   }, [])
   const closeReview = useCallback(() => setReviewOpen(false), [])
@@ -252,73 +292,21 @@ export function App() {
     return () => window.clearInterval(timer)
   }, [hasQueue, flush])
 
-  // 整理宇宙套用建議後，宇宙資料要重抓
-  useEffect(() => {
-    window.addEventListener(STRUCTURE_CHANGED_EVENT, refreshStars)
-    return () => window.removeEventListener(STRUCTURE_CHANGED_EVENT, refreshStars)
-  }, [refreshStars])
-
-  // 記進還沒歸類的既有星體、而且現在有產出（觀點或結論）時，請 AI 建議星系。失敗一律安靜，星體維持未歸類
-  const classifySaved = async (star: Star) => {
-    try {
-      const result: ClassifyResult = await classifyStarWithAi(star.id)
-      const groups = await listGroups()
-      const nameOf = (id: string | null) => groups.find((group) => group.id === id)?.name ?? null
-      if (result.groupId) {
-        await updateStar(star.id, { groupId: result.groupId })
-        refreshStars()
-        notify(`已把「${star.topic}」歸入星系「${nameOf(result.groupId) ?? '新的星系'}」`)
-      } else if (result.newGroupName) {
-        setClassifyAsk({
-          star,
-          name: result.newGroupName,
-          parentId: result.newGroupParentId,
-          parentName: nameOf(result.newClusterName ? result.newClusterParentId : result.newGroupParentId),
-          clusterName: result.newClusterName,
-          clusterParentId: result.newClusterParentId,
-          altId: result.altGroupId,
-          altName: nameOf(result.altGroupId),
-        })
-      }
-    } catch {
-      // 沒啟用 AI 或連不上：不歸類
-    }
-  }
-
-  const onClassifyPick = async (pick: GalaxyPick) => {
-    const ask = classifyAsk
-    if (!ask) return
-    if (pick === 'none') return setClassifyAsk(null)
-    setClassifyBusy(true)
-    try {
-      let parentId = ask.parentId
-      if (pick === 'new' && ask.clusterName && ask.clusterParentId) {
-        parentId = (await createGroup({ level: 2, name: ask.clusterName, parentId: ask.clusterParentId })).id
-      }
-      const groupId = pick === 'alt' ? ask.altId : (await createGroup({ level: 1, name: ask.name, parentId })).id
-      await updateStar(ask.star.id, { groupId })
-      refreshStars()
-      notify(`已把「${ask.star.topic}」歸入星系「${pick === 'alt' ? ask.altName : ask.name}」`)
-      setClassifyAsk(null)
-    } catch (err) {
-      notify(err instanceof Error ? err.message : '歸類失敗', true)
-    } finally {
-      setClassifyBusy(false)
-    }
-  }
-
-  const onSaved = ({ star, isNewStar, change, duplicate }: EntryResult) => {
-    notify(change ? entryMessage(star.topic, isNewStar, change) : `已記錄到「${star.topic}」`)
+  const onSaved = ({ star, isNewStar, duplicate }: EntryResult) => {
+    notify(isNewStar ? `已記下新的事件「${star.topic}」` : `已記到「${star.topic}」`)
     refreshStars()
-    const hasOutput = star.filledLayers.includes('viewpoint') || star.filledLayers.includes('conclusion')
-    if (aiEnabled && !isNewStar && !duplicate && star.groupId === null && hasOutput) void classifySaved(star)
+    // 請 AI 標上概念，讓這件事在關聯圖上和相似的事連起來；失敗一律安靜，之後可以手動加
+    if (aiEnabled && !duplicate) {
+      suggestConceptsWithAi(star.id)
+        .then(refreshStars)
+        .catch(() => {})
+    }
     // 這次連得上，順便把先前暫存的資料送出
     if (hasQueue) void flush()
   }
 
   // 還原或匯入之後，所有資料都換了，全部重抓
   const onDataReplaced = (message: string) => {
-    void reloadFrameworks()
     void reloadIdeas()
     void reloadAiConfig()
     refreshStars()
@@ -326,24 +314,36 @@ export function App() {
   }
 
   const closeStar = useCallback(() => setStarId(null), [])
+  const closeCompare = useCallback(() => setCompare(null), [])
+  const compareStar = useCallback((id: string) => setCompare({ starId: id }), [])
+  const compareConcept = useCallback((id: string) => setCompare({ conceptId: id }), [])
 
   const openIdeaCount = ideas.filter((idea) => idea.doneAt === null).length
-  // 這些面板在手機上蓋住大半個畫面；結構面板不算，因為要在上方看鏡頭飛行
-  const covered = starId !== null || ideasOpen || settingsOpen || reviewOpen || timelineOpen
 
   return (
     <div className="app">
-      <Universe
-        refreshKey={refreshKey}
-        onOpenStar={openStar}
-        structureOpen={structureOpen}
-        onStructureOpenChange={setStructureOpen}
-        covered={covered}
-      />
+      {!inUniverse && (
+        <GraphView key={MINE} refreshKey={refreshKey} selectedStarId={starId} onOpenStar={openStar} onCompareConcept={compareConcept} />
+      )}
+      {inUniverse && universeData && (
+        <GraphView key={universeId} refreshKey={0} selectedStarId={entryId} onOpenStar={openEntry} data={universeData} legend={UNIVERSE_LEGEND} spread={1.6} />
+      )}
+      {inUniverse && !universeData && <p className="graph__empty">{universeError || '載入宇宙中…'}</p>}
 
       <header className="topbar">
         <span className="brand">StarBrain</span>
         <span className={`status status--${status}`} title={STATUS_LABEL[status]} aria-label={STATUS_LABEL[status]} />
+        {(universes.length > 0 || inUniverse) && (
+          <select className="topbar__universe" aria-label="切換宇宙" value={universeId} onChange={(e) => switchUniverse(e.target.value)}>
+            <option value={MINE}>我的宇宙</option>
+            {universes.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.title}
+              </option>
+            ))}
+            {inUniverse && !universes.some((item) => item.id === universeId) && <option value={universeId}>{universe?.title ?? universeId}</option>}
+          </select>
+        )}
         {showingCache && <span className="topbar__offline">離線（唯讀）</span>}
         {hasQueue && (
           <span className="topbar__outbox">
@@ -358,37 +358,34 @@ export function App() {
             <span className="badge">{queue.length > 99 ? '99+' : queue.length}</span>
           </span>
         )}
-        <span className="topbar__ideas">
-          <button className="icon-button" aria-label="想法收件匣" onClick={() => openPanel('ideas')}>
-            <Lightbulb size={20} />
+        {inUniverse && (
+          <button className="icon-button" aria-label="目錄" title="目錄" disabled={!universe} onClick={() => setIndexOpen(true)}>
+            <BookOpen size={20} />
           </button>
-          {openIdeaCount > 0 && <span className="badge">{openIdeaCount > 99 ? '99+' : openIdeaCount}</span>}
-        </span>
-        <button className="icon-button" aria-label="時間線" onClick={() => openPanel('timeline')}>
-          <CalendarClock size={20} />
-        </button>
-        <button className="icon-button" aria-label="回顧" onClick={() => openPanel('review')}>
-          <ChartNoAxesColumn size={20} />
-        </button>
-        <button className="icon-button" aria-label="宇宙結構" onClick={() => openPanel('structure')}>
-          <Network size={20} />
-        </button>
+        )}
+        {!inUniverse && (
+          <>
+            <span className="topbar__ideas">
+              <button className="icon-button" aria-label="想法收件匣" onClick={() => openPanel('ideas')}>
+                <Lightbulb size={20} />
+              </button>
+              {openIdeaCount > 0 && <span className="badge">{openIdeaCount > 99 ? '99+' : openIdeaCount}</span>}
+            </span>
+            <button className="icon-button" aria-label="時間線" onClick={() => openPanel('timeline')}>
+              <CalendarClock size={20} />
+            </button>
+            <button className="icon-button" aria-label="思維決策比較" title="思維決策比較" onClick={() => setCompare({})}>
+              <Columns3 size={20} />
+            </button>
+            <button className="icon-button" aria-label="回顧" onClick={() => openPanel('review')}>
+              <ChartNoAxesColumn size={20} />
+            </button>
+          </>
+        )}
         <button className="icon-button" aria-label="設定" onClick={() => openPanel('settings')}>
           <Settings size={20} />
         </button>
       </header>
-
-      {classifyAsk && (
-        <ClassifyPrompt
-          topic={classifyAsk.star.topic}
-          name={classifyAsk.name}
-          parentName={classifyAsk.parentName}
-          newClusterName={classifyAsk.clusterName}
-          altName={classifyAsk.altName}
-          busy={classifyBusy}
-          onPick={(pick) => void onClassifyPick(pick)}
-        />
-      )}
 
       {toast && (
         <div key={toast.id} className={toast.error ? 'toast toast--error' : 'toast'} role="status">
@@ -396,17 +393,35 @@ export function App() {
         </div>
       )}
 
-      <Composer
-        aiEnabled={aiEnabled}
-        onOpenSettings={() => openPanel('settings')}
-        seed={seed}
-        importSeed={importSeed}
-        onIdeaDone={onIdeaDone}
-        frameworks={frameworks}
-        onSaved={onSaved}
-        onQueued={() => notify(queuedMessage())}
-        onError={(message) => notify(message, true)}
-      />
+      {universe && indexOpen && <UniversePanel universe={universe} onClose={closeIndex} onOpenEntry={openEntry} />}
+      {universe && entryId && (
+        <UniverseEntryPanel universe={universe} entryId={entryId} onClose={closeEntry} onOpenEntry={openEntry} onOpenCard={setCardId} />
+      )}
+      {universe && cardId && (
+        <UniverseCardPanel
+          universeId={universe.id}
+          cardId={cardId}
+          cardMarker={universe.notes.markers.find((item) => item.mark === '【卡】')?.meaning}
+          onClose={closeCard}
+        />
+      )}
+
+      {!inUniverse && (
+        <Composer
+          aiEnabled={aiEnabled}
+          onOpenSettings={() => openPanel('settings')}
+          seed={seed}
+          importSeed={importSeed}
+          onIdeaDone={onIdeaDone}
+          onIdeaSaved={(queued) => {
+            notify(queued ? queuedMessage() : '靈感已存下')
+            if (!queued) void reloadIdeas()
+          }}
+          onSaved={onSaved}
+          onQueued={() => notify(queuedMessage())}
+          onError={(message) => notify(message, true)}
+        />
+      )}
 
       <IdeasPanel
         open={ideasOpen}
@@ -429,16 +444,34 @@ export function App() {
 
       <SettingsPanel
         open={settingsOpen}
-        onOpenStructure={() => openPanel('structure')}
         onClose={() => setSettingsOpen(false)}
-        frameworks={frameworks}
-        onFrameworksChanged={reloadFrameworks}
-        onRulesChanged={refreshStars}
         onAiChanged={reloadAiConfig}
         onDataReplaced={onDataReplaced}
       />
 
-      {starId && <StarPanel key={starId} starId={starId} onClose={closeStar} frameworks={frameworks} onChanged={refreshStars} />}
+      {starId && (
+        <StarPanel
+          key={starId}
+          starId={starId}
+          onClose={closeStar}
+          onChanged={refreshStars}
+          onCompare={compareStar}
+          onOpenStar={openStar}
+        />
+      )}
+
+      {compare && (
+        <ComparePanel
+          source={compare}
+          onClose={closeCompare}
+          onOpenStar={openStar}
+          aiEnabled={aiEnabled}
+          onIdeaSaved={() => {
+            notify('靈感已存下')
+            void reloadIdeas()
+          }}
+        />
+      )}
     </div>
   )
 }

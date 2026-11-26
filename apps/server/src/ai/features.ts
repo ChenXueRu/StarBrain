@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { classifyRecord, evaluateStar } from '../rules.js'
 import type { RecordKind, RuleRecord } from '../rules.js'
+import { CONCEPT_NAME_MAX, setStarConcepts, starConcepts } from '../routes/graph.js'
 import { findSimilarStars } from '../routes/stars.js'
 import { readAiContext, readMindsetFrameworks, readStarRules } from '../routes/settings.js'
 import { HttpError, getRow, parseFrameworks } from '../http.js'
@@ -348,13 +349,14 @@ function resolveDraft(raw: ModelDraft, ctx: DraftContext, text: string, now: Dat
   return { draft, nodes, labeled: Object.keys(labeled).length > 0 }
 }
 
-export async function parseDraft(db: DatabaseSync, provider: AiProvider, text: string, now = new Date()): Promise<Draft> {
+// followUp 為 false 時只整理、不追問（少呼叫一次模型）
+export async function parseDraft(db: DatabaseSync, provider: AiProvider, text: string, now = new Date(), followUp = true): Promise<Draft> {
   const ctx = loadDraftContext(db, text, now)
   const user = [...ctx.sections, `使用者說的話：\n${text}`].join('\n\n')
   const raw = await provider.generateJson(modelDraftSchema, PARSE_SYSTEM, user)
   const { draft, nodes, labeled } = resolveDraft(raw, ctx, text, now)
   // 使用者自己標好節點時，沒寫的節點是刻意留空，不追問
-  if (labeled) return { ...draft, followUp: null }
+  if (labeled || !followUp) return { ...draft, followUp: null }
   return { ...draft, followUp: await askFollowUp(provider, text, draft.problem, nodes, [], readAiContext(db)) }
 }
 
@@ -402,6 +404,7 @@ export async function importConversation(
   provider: AiProvider,
   conversation: string,
   now = new Date(),
+  withFollowUp = true,
 ): Promise<ImportedDraft> {
   const ctx = loadDraftContext(db, Array.from(conversation).slice(0, IMPORT_SIMILAR_CHARS).join(''), now)
   const user = [...ctx.sections, `貼上的對話：\n${conversation}`].join('\n\n')
@@ -409,7 +412,7 @@ export async function importConversation(
   const { draft, nodes, labeled } = resolveDraft(raw, ctx, conversation, now)
   const aiAnswer = Array.from(raw.aiAnswer.trim()).slice(0, AI_ANSWER_MAX).join('') || null
   // 貼上的是已標好節點的整理稿：照標籤放進節點，不追問
-  if (labeled) return { ...draft, aiAnswer, followUp: null }
+  if (labeled || !withFollowUp) return { ...draft, aiAnswer, followUp: null }
   // 結論還空著就先問「看完 AI 的回答，你自己的結論是？」；已有結論才照一般順序追問
   const followUp = await askFollowUp(provider, conversation, draft.problem, nodes, [], readAiContext(db), {
     aiAnswer,
@@ -996,4 +999,95 @@ export async function tidyUniverse(db: DatabaseSync, provider: AiProvider): Prom
   // 順序固定：移出星系、改名、搬群組、搬星體、合併
   suggestions.push(...renameSuggestions, ...moveGroupSuggestions, ...moveSuggestions, ...mergeSuggestions)
   return { suggestions }
+}
+
+// ---- 概念：替一顆星體找出背後反覆出現的模式，寫入後它會在關聯圖上和有同樣概念的星體相連 ----
+
+const CONCEPT_LIST_LIMIT = 200
+// 一次最多建議幾個概念
+const CONCEPT_SUGGEST_MAX = 3
+
+const CONCEPT_SYSTEM = `你是 StarBrain 的概念標記助手。使用者記下了一件事，請找出這件事背後的「概念」，讓它能和其他有同樣概念的事連在一起比較。
+
+規則：
+1. 概念是這件事背後會反覆出現的模式、課題或思考方式（例如 溝通落差、時間壓力、拖延、完美主義、資訊不足、情緒反應），不是事件本身（「報告被退回」），也不是領域分類（工作、生活、學習）。
+2. 2 到 6 個字的名詞片語，一律用繁體中文。
+3. 優先沿用「已有的概念」清單裡的名稱（原文照抄）；清單裡真的沒有合適的才提出新的。
+4. 給 1 到 ${CONCEPT_SUGGEST_MAX} 個，寧缺勿濫；內容太少、看不出模式時回空陣列 []。`
+
+const conceptsSchema = z.object({ concepts: z.array(z.string()) })
+
+// 請 AI 建議概念並直接加到星體上（保留原有的），回傳星體目前所有的概念
+export async function suggestConcepts(db: DatabaseSync, provider: AiProvider, starId: string) {
+  const star = getRow(db, 'stars', starId)
+  const records = db
+    .prepare('SELECT problem, awareness, idea, mindset, thinking, viewpoint, conclusion FROM records WHERE star_id = ? ORDER BY occurred_at DESC, created_at DESC LIMIT 5')
+    .all(starId) as Record<string, string | null>[]
+  if (records.length === 0) return starConcepts(db, starId)
+  const existing = (db.prepare('SELECT name FROM concepts ORDER BY name LIMIT ?').all(CONCEPT_LIST_LIMIT) as { name: string }[]).map((row) => row.name)
+  const lines = records.map((record) =>
+    [
+      `問題：${clip(record.problem ?? '')}`,
+      ...NODE_LABELS.filter(([key]) => record[key]?.trim()).map(([key, label]) => `${label}：${clip(record[key]!)}`),
+    ].join('｜'),
+  )
+  const user = [
+    ...contextSection(readAiContext(db)),
+    `已有的概念：\n${existing.map((name) => `- ${name}`).join('\n') || '（沒有）'}`,
+    `這件事：${clip(star.topic as string)}\n${lines.map((line) => `- ${line}`).join('\n')}`,
+  ].join('\n\n')
+  const raw = await provider.generateJson(conceptsSchema, CONCEPT_SYSTEM, user)
+  const names = [...new Set(raw.concepts.map((name) => Array.from(name.trim()).slice(0, CONCEPT_NAME_MAX).join('')).filter(Boolean))]
+  return setStarConcepts(db, starId, names.slice(0, CONCEPT_SUGGEST_MAX), 'add')
+}
+
+// ---- 思維決策比較：把幾件事最新的紀錄放在一起，請 AI 找出思考上的盲區 ----
+
+export const COMPARE_MIN = 2
+export const COMPARE_MAX = 6
+const COMPARE_ANSWER_MAX = 200
+
+const COMPARE_SYSTEM = `你是 StarBrain 的思考教練。使用者把幾件相似的事放在一起比較，每件事列出他當時走過的思考步驟（起因、察覺、第一念頭、換角度、推敲、判斷、行動與結果）與結果；沒列出來的步驟代表他當時跳過了。請找出他在思考與決策上的盲區。
+
+規則：
+1. 只根據使用者寫下的內容，不要編造他沒寫的事，也不要評論事件本身誰對誰錯。
+2. pattern：這幾件事在「怎麼想、怎麼決定」上的共同模式，一句話。
+3. difference：結果好的和結果不好的，差在哪一步或哪個做法；如果結果都一樣或都還不知道，就說最明顯的做法差異，一句話。
+4. next：下次遇到類似的事，可以試的一件具體的小事，一句話，要能馬上做。
+5. 一律用繁體中文，直接對使用者說話（用「你」），每一項不超過 60 個字，不要客套話。`
+
+const compareSchema = z.object({ pattern: z.string(), difference: z.string(), next: z.string() })
+
+const COMPARE_STEPS = [
+  ['problem', '起因'],
+  ['awareness', '察覺'],
+  ['idea', '第一念頭'],
+  ['mindset', '換角度'],
+  ['thinking', '推敲'],
+  ['viewpoint', '判斷'],
+  ['conclusion', '行動與結果'],
+] as const
+
+// 不寫入資料庫，只回傳 AI 的三句話
+export async function compareStars(db: DatabaseSync, provider: AiProvider, starIds: string[]) {
+  const blocks: string[] = []
+  for (const id of [...new Set(starIds)]) {
+    const star = getRow(db, 'stars', id)
+    const record = db
+      .prepare(
+        'SELECT problem, awareness, idea, mindset, mindset_frameworks, thinking, viewpoint, conclusion, outcome FROM records WHERE star_id = ? ORDER BY occurred_at DESC, created_at DESC LIMIT 1',
+      )
+      .get(id) as Record<string, string | null> | undefined
+    if (!record) continue
+    const mindset = [parseFrameworks(record.mindset_frameworks).join('、'), record.mindset?.trim() ?? ''].filter(Boolean).join('｜')
+    const steps = COMPARE_STEPS.map(([key, label]) => [label, key === 'mindset' ? mindset : (record[key]?.trim() ?? '')] as const).filter(([, text]) => text !== '')
+    blocks.push(
+      [`事件 ${blocks.length + 1}：${clip(star.topic as string)}（結果：${OUTCOME_LABEL[record.outcome ?? 'unknown'] ?? '未知'}）`, ...steps.map(([label, text]) => `- ${label}：${clip(text)}`)].join('\n'),
+    )
+  }
+  if (blocks.length < COMPARE_MIN) throw new HttpError(400, '至少要兩件有紀錄的事件才能比較')
+  const user = [...contextSection(readAiContext(db)), ...blocks].join('\n\n')
+  const raw = await provider.generateJson(compareSchema, COMPARE_SYSTEM, user)
+  const tidy = (text: string) => clipText(text, COMPARE_ANSWER_MAX)
+  return { pattern: tidy(raw.pattern), difference: tidy(raw.difference), next: tidy(raw.next) }
 }

@@ -2170,3 +2170,644 @@ button.review__item:hover, .review__link:hover { background: var(--border); }
 .field--ai .field__label {
   color: #a9c4ff;
 }
+
+/* ---- 事件脈絡：由上而下的步驟，左邊一條線把它們串起來 ---- */
+.flow {
+  margin: 12px 0 4px;
+  padding: 0;
+  list-style: none;
+}
+
+.flow__step {
+  position: relative;
+  padding: 0 0 14px 22px;
+}
+
+.flow__step::before {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 6px;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+.flow__step:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  top: 18px;
+  bottom: 0;
+  width: 1px;
+  background: var(--border);
+}
+
+.flow__label {
+  color: var(--text-dim);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.flow__text {
+  margin: 2px 0 0;
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.flow__step--success::before {
+  background: var(--online);
+}
+
+.flow__step--success .flow__text {
+  color: var(--online);
+}
+
+.flow__step--failure::before {
+  background: var(--offline);
+}
+
+.flow__step--failure .flow__text {
+  color: var(--offline);
+}
+
+.flow--compact {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+}
+
+.flow--compact .flow__step {
+  padding-bottom: 8px;
+}
+
+.flow--compact .flow__text {
+  font-size: 13px;
+}
+
+/* ---- 概念：事件面板上的標籤，可以加、可以移除 ---- */
+.concepts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+.concepts__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 4px 3px 10px;
+  border: 1px solid rgba(110, 231, 200, 0.55);
+  border-radius: 999px;
+  background: rgba(40, 110, 110, 0.4);
+  color: #c8f5e6;
+  font-size: 13px;
+}
+
+.concepts__chip button {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.concepts__chip button:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
+.concepts__input {
+  flex: 1;
+  min-width: 90px;
+  padding: 4px 8px;
+  border: 1px dashed var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  font-size: 13px;
+}
+
+.record__steps {
+  margin-left: 8px;
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+/* ---- 相似事件 ---- */
+.related {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.related li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.related__topic {
+  text-align: left;
+  font-size: 15px;
+}
+
+.related__why {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.related__compare {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 10px;
+}
+
+/* ---- 並排對比 ---- */
+.overlay--center {
+  align-items: center;
+  justify-content: center;
+  padding: var(--gutter);
+}
+
+.compare {
+  display: flex;
+  flex-direction: column;
+  width: min(1100px, 100%);
+  max-height: 90dvh;
+  padding: var(--gutter);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-solid);
+}
+
+/* 選擇要比較的事件 */
+.compare__pick {
+  margin: 8px 0;
+}
+
+.compare__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.compare__stars {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 2px 12px;
+  max-height: 30dvh;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+  font-size: 14px;
+}
+
+.compare__stars label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 0;
+  cursor: pointer;
+}
+
+/* 觀察：自動整理出來的幾句話 */
+.compare__insights {
+  flex: none;
+  margin: 8px 0;
+  padding: 10px 12px 10px 28px;
+  border-left: 3px solid var(--accent);
+  background: rgba(255, 217, 138, 0.08);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+/* AI 找盲區 */
+.compare__ai {
+  flex: none;
+  margin: 4px 0 8px;
+}
+
+.compare__ai .button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.compare__advice {
+  margin: 8px 0;
+  padding: 10px 12px;
+  border-left: 3px solid var(--review-slow);
+  background: rgba(138, 180, 255, 0.08);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.compare__advice dt {
+  color: var(--text-dim);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.compare__advice dd {
+  margin: 0 0 6px;
+}
+
+/* 觀察、AI 建議與說明跟著上下捲，但左右滑動時留在原位 */
+.compare__insights,
+.compare__ai,
+.compare__hint {
+  position: sticky;
+  left: 0;
+}
+
+/* 上下、左右都在這一塊裡捲：事件那一排固定在上面，步驟名稱固定在左邊 */
+.compare__scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.compare__grid {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.compare__head {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-solid);
+}
+
+.compare__topic {
+  text-align: left;
+  font-size: 14px;
+}
+
+.compare__badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+}
+
+.compare__outcome {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-dim);
+}
+
+.compare__outcome--success {
+  border-color: var(--online);
+  color: var(--online);
+}
+
+.compare__outcome--failure {
+  border-color: var(--offline);
+  color: var(--offline);
+}
+
+/* 路徑條：七個步驟各一格 */
+.compare__path {
+  display: flex;
+  gap: 3px;
+}
+
+.compare__path span {
+  flex: 1;
+  height: 5px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.compare__path span.is-on {
+  background: var(--accent);
+}
+
+/* 步驟名稱：橫跨所有欄，左右滑動時留在左邊 */
+.compare__step {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  color: var(--text-dim);
+  font-size: 12px;
+  letter-spacing: 0.06em;
+}
+
+.compare__step span {
+  position: sticky;
+  left: 0;
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.compare__step small {
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.compare__cell {
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.compare__cell--none {
+  min-height: 30px;
+  border-color: transparent;
+  background: rgba(255, 255, 255, 0.015);
+}
+
+/* 盲區：別件事走過、這件事跳過 */
+.compare__cell--skip {
+  border: 1px dashed var(--offline);
+  background: transparent;
+  color: var(--offline);
+  text-align: center;
+}
+
+/* 多宇宙：頂部的切換選單 */
+.topbar__universe {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 10em;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  background: var(--surface);
+  font-size: 14px;
+  text-overflow: ellipsis;
+  pointer-events: auto;
+}
+
+/* 手機上按鈕多，有宇宙選單時把 StarBrain 字樣讓出來 */
+@media (max-width: 420px) {
+  .topbar:has(.topbar__universe) .brand {
+    display: none;
+  }
+}
+
+/* 匯入的宇宙：條目、卡片與目錄 */
+.uentry__badges,
+.uentry__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.ubadge {
+  display: inline-block;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: normal;
+  white-space: nowrap;
+}
+
+.ubadge--HP {
+  color: #c7cdf5;
+}
+
+.ubadge--U {
+  border-color: rgba(255, 217, 138, 0.5);
+  color: var(--accent);
+}
+
+.ubadge--HE {
+  border-color: rgba(248, 113, 113, 0.5);
+  color: var(--offline);
+}
+
+.ubadge--nature {
+  border-color: rgba(138, 180, 255, 0.5);
+  color: var(--review-slow);
+}
+
+.uentry__section h3,
+.ucard__heading {
+  margin: 18px 0 6px;
+  font-size: 15px;
+}
+
+.uentry__supplement {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-left: 2px solid var(--border);
+  border-radius: 0 10px 10px 0;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.uentry__supplement h4 {
+  margin: 0 0 6px;
+  font-size: 14px;
+}
+
+.udisclaimer {
+  margin: 16px 0 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  color: var(--text-dim);
+  background: rgba(248, 113, 113, 0.08);
+  font-size: 13px;
+}
+
+.utext {
+  font-size: 14px;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+
+.utext p,
+.utext h4 {
+  margin: 4px 0;
+}
+
+.utext h4 {
+  font-size: 14px;
+}
+
+.utext__item {
+  position: relative;
+}
+
+.utext__bullet {
+  position: absolute;
+  color: var(--text-dim);
+}
+
+.utext code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 13px;
+}
+
+.utext__mark {
+  color: var(--review-slow);
+  text-decoration: none;
+  cursor: help;
+}
+
+.utext__ref {
+  padding: 0 2px;
+  border: 0;
+  color: var(--accent);
+  background: none;
+  font: inherit;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.utext__ref--card {
+  color: #9fd8ff;
+}
+
+.utext__table {
+  max-width: 100%;
+  margin: 8px 0;
+  overflow-x: auto;
+}
+
+.utext__table table {
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.utext__table th,
+.utext__table td {
+  min-width: 5em;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  text-align: left;
+  vertical-align: top;
+}
+
+/* 卡片疊在條目上面，置中 */
+.ucard-overlay {
+  z-index: 1;
+}
+
+.ucard {
+  max-width: 560px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.ucard__meta,
+.uabout__source {
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.ucard__facts {
+  margin: 0;
+}
+
+.ucard__facts div {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.ucard__facts dt {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.ucard__facts dd {
+  margin: 2px 0 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.uindex__search {
+  width: 100%;
+  min-height: 40px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  color: var(--text);
+  background: var(--surface);
+}
+
+.uindex {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.uindex li + li {
+  border-top: 1px solid var(--border);
+}
+
+.uindex button {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  width: 100%;
+  padding: 10px 0;
+  border: 0;
+  color: var(--text);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+
+.uindex__meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.uindex__title {
+  font-size: 15px;
+}
+
+.uindex__summary {
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.uabout__list {
+  margin: 0;
+  padding-left: 1.2em;
+  font-size: 14px;
+}
+
+.uabout__list li {
+  margin: 4px 0;
+}
