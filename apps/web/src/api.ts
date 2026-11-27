@@ -60,9 +60,11 @@ export type StarDetail = Star & { records: StarRecord[]; concepts: Concept[] }
 // 關聯圖：事件（星體）因共同的概念相連，links 是手動連結
 export type GraphStar = Star & { conceptIds: string[] }
 // detail：跳到主題的清單裡多顯示的說明（匯入的宇宙用）
-export type GraphConcept = Concept & { starCount: number; detail?: string }
+// region：所屬的大分區（只有匯入的宇宙有）
+export type GraphConcept = Concept & { starCount: number; detail?: string; region?: string }
 export type StarLink = { id: string; aId: string; bId: string; note: string | null; createdAt: string }
-export type Graph = { stars: GraphStar[]; concepts: GraphConcept[]; links: StarLink[] }
+// regions：有大分區時，每個概念是一個星系，排版改成一塊一塊的（只有匯入的宇宙有）
+export type Graph = { stars: GraphStar[]; concepts: GraphConcept[]; links: StarLink[]; regions?: { id: string; name: string }[] }
 // 相似事件：shared 是共用的概念名稱，record 是它最新的一筆紀錄（沒有紀錄時是 null）
 export type RelatedStar = { star: Star; shared: string[]; linked: boolean; record: StarRecord | null }
 
@@ -261,6 +263,8 @@ export const subscribeOffline = (listener: () => void) => {
 }
 export const isShowingCache = () => fromCache
 
+export const READ_TIMEOUT_MS = 15_000
+
 // 非 2xx 時丟出 Error，訊息取自伺服器回傳的 error 欄位
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response
@@ -269,6 +273,8 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
       method,
       headers: body === undefined ? undefined : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
+      // 讀取卡在半路（例如 Cloudflare 那段沒回應）時不要一直等，當成連不上；寫入與 AI 可能本來就比較久，不設限
+      signal: method === 'GET' ? AbortSignal.timeout(READ_TIMEOUT_MS) : undefined,
     })
   } catch {
     throw new NetworkError()

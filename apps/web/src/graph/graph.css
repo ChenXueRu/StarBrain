@@ -421,10 +421,51 @@
   stroke-width: 1.5;
 }
 
-/* 匯入的宇宙版本很多，全覽時版本名稱也先收起來，只留星雲；放大或選到時才顯示 */
-.graph--universe .graph--far .graph__concept:not(.is-selected):not(.is-focus) rect,
-.graph--universe .graph--far .graph__concept:not(.is-selected):not(.is-focus) text {
+/* 匯入的宇宙版本很多，全覽時版本名稱也先收起來，只留星雲；放大或選到時才顯示（分成一塊一塊星系時不用收） */
+.graph--universe:not(.graph--clustered) .graph--far .graph__concept:not(.is-selected):not(.is-focus) rect,
+.graph--universe:not(.graph--clustered) .graph--far .graph__concept:not(.is-selected):not(.is-focus) text {
   display: none;
+}
+
+/* 一塊一塊的星系：底下一團淡淡的光暈 */
+.graph__galaxy {
+  pointer-events: none;
+  transition: opacity 0.3s;
+}
+
+.graph__galaxy.is-dim {
+  opacity: 0.35;
+}
+
+/* 大分區的名稱：只在全覽時出現，又大又淡，放在那一區的上緣 */
+.graph__region {
+  display: none;
+  pointer-events: none;
+}
+
+.graph--far .graph__region {
+  display: inline;
+}
+
+.graph__region text {
+  fill: rgba(200, 210, 255, 0.42);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: 0.3em;
+}
+
+/* 跨星系的連線：全覽時收起來，放大後很淡；選到一顆星或一個主題時，從它出去的才亮 */
+.graph--clustered .graph__edge--link.is-cross {
+  stroke: rgba(196, 160, 255, 0.14);
+}
+
+.graph--clustered .graph--far .graph__edge--link.is-cross:not(.is-focus) {
+  visibility: hidden;
+}
+
+.graph--clustered .graph__edge--link.is-cross.is-focus {
+  stroke: rgba(196, 160, 255, 0.32);
+  stroke-width: 1;
 }
 
 /* 名稱和別的名稱重疊時收起來（選到的星不會被收） */
@@ -434,6 +475,7 @@
 }
 
 .graph__concept.is-crowded rect,
-.graph__concept.is-crowded text {
+.graph__concept.is-crowded text,
+.graph__region.is-crowded text {
   display: none;
 }

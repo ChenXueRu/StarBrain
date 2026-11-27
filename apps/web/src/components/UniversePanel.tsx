@@ -2,7 +2,7 @@ import { X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { Universe, UniverseEntryKind } from '../api'
 import { formatDateTime } from '../starUtils'
-import { DISCLAIMER, KIND_NAME } from '../universe'
+import { DISCLAIMER, KIND_NAME, REGION_NOTE } from '../universe'
 import { Collapsible } from './Collapsible'
 
 type Props = {
@@ -94,6 +94,7 @@ export function UniversePanel({ universe, onClose, onOpenEntry }: Props) {
           </dl>
         </Collapsible>
         <Collapsible title={`版本與案例線（${universe.versions.length} 版）`}>
+          <p className="panel__hint">{REGION_NOTE}</p>
           <ul className="uabout__list">
             {universe.versions.map((item) => (
               <li key={item.version}>

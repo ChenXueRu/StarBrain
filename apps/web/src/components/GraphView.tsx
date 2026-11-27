@@ -4,7 +4,7 @@ import type { PointerEvent as ReactPointerEvent } from 'react'
 import { getGraph } from '../api'
 import type { Graph } from '../api'
 import { clamp, ease, lerp, perspective, rotate } from '../graph/camera'
-import { GRAVITY, SPACING, fitView, layoutGraph } from '../graph/layout'
+import { GRAVITY, SPACING, fitView, layoutClusters, layoutGraph } from '../graph/layout'
 import type { Point, Point3 } from '../graph/layout'
 import { drawSky, makeSky } from '../graph/sky'
 import '../graph/graph.css'
@@ -36,7 +36,7 @@ type Orbit = { yaw: number; pitch: number; k: number; x: number; y: number }
 type Mode = '2d' | '3d'
 // 每個節點在畫面上的位置，用來決定哪些名稱放得下
 // text：名稱在畫面上的縮放（星體的名稱長得比星體慢）
-type Placed = { el: SVGGElement; x: number; y: number; scale: number; text: number; star: boolean; len: number; r: number; near: number }
+type Placed = { el: SVGGElement; x: number; y: number; scale: number; text: number; star: boolean; region: boolean; len: number; r: number; near: number }
 
 const MIN_K = 0.06
 const MAX_K = 4
@@ -113,9 +113,11 @@ export const GraphView = memo(function GraphView({
   const flight = useRef<{ start: number; from: { view: View; orbit: Orbit }; to: { view: View; orbit: Orbit } } | null>(null)
   // 畫面上的節點與連線，apply 時直接改它們的位置
   const parts = useRef<{
-    nodes: { id: string; el: SVGGElement; inner: SVGGElement; label: SVGTextElement | null; star: boolean; len: number; r: number }[]
+    nodes: { id: string; el: SVGGElement; inner: SVGGElement; label: SVGTextElement | null; star: boolean; region: boolean; len: number; r: number }[]
     edges: { el: SVGLineElement; a: string; b: string }[]
-  }>({ nodes: [], edges: [] })
+    // 星系底下的光暈：圓心跟著概念、半徑跟著星系在畫面上的大小
+    galaxies: { el: SVGCircleElement; id: string }[]
+  }>({ nodes: [], edges: [], galaxies: [] })
   // 使用者自己拖曳或縮放過之後，就不再自動把整張圖放進畫面，也不再自轉
   const touched = useRef(false)
   // 手指／滑鼠：一根是拖曳，兩根是縮放加平移；moved 用來分辨「點一下」和「拖曳」
@@ -146,14 +148,34 @@ export const GraphView = memo(function GraphView({
   // 平面與立體各排一次；立體的另外算出中心、半徑與鏡頭距離
   const layout = useMemo(() => {
     const none = new Map<string, Point3>()
-    if (!graph) return { flat: none, deep: none, center: { x: 0, y: 0, z: 0 }, radius: 1, core: 1, focal: 700 }
+    const noGalaxy = { flat: new Map<string, number>(), deep: new Map<string, number>() }
+    if (!graph) return { flat: none, deep: none, galaxy: noGalaxy, clustered: false, pitch: HOME.pitch, center: { x: 0, y: 0, z: 0 }, radius: 1, core: 1, focal: 700 }
     const nodes = [...graph.concepts, ...graph.stars].map(({ id }) => ({ id }))
     const edges = [
       ...graph.stars.flatMap((star) => star.conceptIds.map((id) => ({ source: star.id, target: id }))),
       ...graph.links.map((link) => ({ source: link.aId, target: link.bId })),
     ]
-    const flat = layoutGraph(nodes, edges, undefined, false, GRAVITY, SPACING * spread)
-    const deep = layoutGraph(nodes, edges, undefined, true, GRAVITY, SPACING * spread)
+    // 有大分區的宇宙：每個概念和它底下的星是一個星系，一塊一塊排開
+    const clusterOf = new Map<string, string>(graph.stars.flatMap((star) => (star.conceptIds[0] ? [[star.id, star.conceptIds[0]] as const] : [])))
+    const regionOf = new Map(graph.concepts.map((concept) => [concept.id, concept.region ?? '']))
+    const place = (depth: boolean) =>
+      graph.regions
+        ? layoutClusters(nodes, edges, clusterOf, regionOf, depth, SPACING * spread)
+        : layoutGraph(nodes, edges, undefined, depth, GRAVITY, SPACING * spread)
+    const flat = place(false)
+    const deep = place(true)
+    // 每個星系的範圍（概念到最遠那顆星的距離），用來畫星系底下的光暈
+    const reach = (points: Map<string, Point3>) => {
+      const out = new Map<string, number>()
+      if (!graph.regions) return out
+      for (const [id, cluster] of clusterOf) {
+        const a = points.get(id)
+        const b = points.get(cluster)
+        if (a && b) out.set(cluster, Math.max(out.get(cluster) ?? 0, Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)))
+      }
+      return out
+    }
+    const galaxy = { flat: reach(flat), deep: reach(deep) }
     const center = { x: 0, y: 0, z: 0 }
     for (const p of deep.values()) {
       center.x += p.x / deep.size
@@ -164,7 +186,9 @@ export const GraphView = memo(function GraphView({
     const radius = Math.max(1, distances[distances.length - 1] ?? 1)
     // 全覽時以大部分節點所在的範圍為準，不被少數離得遠的節點縮得太小（那幾顆超出畫面就轉一下或拖曳看）
     const core = Math.max(1, distances[Math.floor((distances.length - 1) * 0.85)] ?? 1)
-    return { flat, deep, center, radius, core, focal: Math.max(700, radius * 3) }
+    // 星系圖在立體時是平放的圓盤，從比較高的角度往下看，一塊一塊才看得清楚
+    const pitch = graph.regions ? 1.15 : HOME.pitch
+    return { flat, deep, galaxy, clustered: !!graph.regions, pitch, center, radius, core, focal: Math.max(700, radius * 3) }
   }, [graph, spread])
 
   // 依目前的視角，把每個節點、每條連線和背景的星空放到畫面上
@@ -181,13 +205,16 @@ export const GraphView = memo(function GraphView({
     // 目前比全覽放大了幾倍（平面、立體之間按切換進度混合）
     const zoom = lerp(flatView.k / home.current.flat, k / home.current.orbit, t)
     // 放大時星體和字也跟著變大，但比距離變大得慢，越放大越分得開
-    const grow = clamp(Math.sqrt(zoom), 0.7, 2.2)
+    // 一塊一塊的星系：全覽時整張星系圖縮得很小，星體也跟著實際的倍率縮小，星系之間才看得出空隙
+    const grow = layout.clustered ? clamp(Math.sqrt(lerp(flatView.k, k, t) / FAR_K), 0.4, 2.2) : clamp(Math.sqrt(zoom), 0.7, 2.2)
     // 星體的名稱只跟著長一半（再縮回 grow 的平方根），放大時字不會大到彼此擠在一起
     const shrink = 1 / Math.sqrt(grow)
     const shrinkText = `scale(${shrink.toFixed(3)})`
     const screen = new Map<string, [number, number, number]>()
     const placed: Placed[] = []
-    for (const { id, el, inner, label, star, len, r: dot } of parts.current.nodes) {
+    // 每個節點的世界座標在畫面上放大幾倍（平面、立體各一個），星系光暈用
+    const unit = new Map<string, [number, number]>()
+    for (const { id, el, inner, label, star, region, len, r: dot } of parts.current.nodes) {
       const p2 = flat.get(id)
       const p3 = deep.get(id)
       if (!p2 || !p3) continue
@@ -198,13 +225,15 @@ export const GraphView = memo(function GraphView({
       // 立體時遠的比較小、比較暗，後半邊的名稱先收起來
       const far = r.z / radius
       const alpha = lerp(1, clamp(0.72 - far * 0.38, 0.3, 1), t)
-      const scale = lerp(1, clamp(s, 0.6, 1.5), t) * grow
+      // 星系與大分區的名稱不跟著縮到看不清楚
+      const scale = lerp(1, clamp(s, 0.6, 1.5), t) * (layout.clustered && !star ? Math.max(grow, region ? 1 : 0.85) : grow)
       el.setAttribute('transform', `translate(${x.toFixed(1)} ${y.toFixed(1)}) scale(${scale.toFixed(3)})`)
       inner.style.opacity = t === 0 ? '' : alpha.toFixed(2)
       el.classList.toggle('is-far', t > 0.5 && far > 0.3)
       label?.setAttribute('transform', shrinkText)
       screen.set(id, [x, y, alpha])
-      placed.push({ el, x, y, scale, text: star ? scale * shrink : scale, star, len, r: dot, near: -far * t })
+      unit.set(id, [flatView.k, s * k])
+      placed.push({ el, x, y, scale, text: star ? scale * shrink : scale, star, region, len, r: dot, near: -far * t })
     }
     for (const { el, a, b } of parts.current.edges) {
       const from = screen.get(a)
@@ -216,10 +245,21 @@ export const GraphView = memo(function GraphView({
       el.setAttribute('y2', to[1].toFixed(1))
       el.style.opacity = t === 0 ? '' : Math.min(from[2], to[2]).toFixed(2)
     }
+    for (const { el, id } of parts.current.galaxies) {
+      const at = screen.get(id)
+      const scale = unit.get(id)
+      if (!at || !scale) continue
+      const r = lerp((layout.galaxy.flat.get(id) ?? 0) * scale[0], (layout.galaxy.deep.get(id) ?? 0) * scale[1], t)
+      el.setAttribute('cx', at[0].toFixed(1))
+      el.setAttribute('cy', at[1].toFixed(1))
+      el.setAttribute('r', Math.max(r * 1.2 + 16, 24).toFixed(1))
+      el.style.opacity = t === 0 ? '' : at[2].toFixed(2)
+    }
     // 全覽時只看概念，事件的名稱先收起來；比全覽放大一些才顯示；放不下的名稱也收起來
     const far = zoom < LABEL_ZOOM
     svg.classList.toggle('graph--far', far)
-    hideCrowded(placed, far, !!data)
+    // 一塊一塊的星系彼此分得開，全覽時也顯示星系名稱
+    hideCrowded(placed, far, !!data && !layout.clustered)
 
     // 背景：立體時跟著視角轉；平面時拖曳只讓星空慢慢跟著移動一點，有遠近感
     const ctx = canvasRef.current?.getContext('2d')
@@ -281,11 +321,14 @@ export const GraphView = memo(function GraphView({
     touched.current = false
     flight.current = null
     const usable = Math.max(height - TOP - bottom, 200)
-    const padding = width < 600 ? 36 : 60
-    // 縮得太小字會疊在一起：最小只縮到看得清名稱的倍率，放不下的部分用拖曳看
-    const fitted = fitView(layout.flat.values(), width, usable, padding, FAR_K / spread)
+    // 一塊一塊的星系邊上是星系與大分區的名稱，留寬一點才不會被切掉
+    const padding = (width < 600 ? 36 : 60) * (layout.clustered ? 2 : 1)
+    // 縮得太小字會疊在一起：最小只縮到看得清名稱的倍率，放不下的部分用拖曳看。
+    // 一塊一塊的星系例外：全覽要看到整張星系圖，名稱放不下的會自己收起來
+    const fitted = fitView(layout.flat.values(), width, usable, padding, layout.clustered ? 0.02 : FAR_K / spread)
     view.current = { ...fitted, y: fitted.y + TOP }
-    orbit.current = { ...HOME, k: clamp((Math.min(width, usable) / 2 - padding) / layout.core, 0.08, 1.4) }
+    const reach = layout.clustered ? layout.radius : layout.core
+    orbit.current = { ...HOME, pitch: layout.pitch, k: clamp((Math.min(width, usable) / 2 - padding) / reach, MIN_K, 1.4) }
     home.current = { flat: view.current.k, orbit: orbit.current.k }
     apply()
     run()
@@ -308,7 +351,9 @@ export const GraphView = memo(function GraphView({
         const ys = points.map((p) => p.y)
         const spanX = Math.max(Math.max(...xs) - Math.min(...xs), 1)
         const spanY = Math.max(Math.max(...ys) - Math.min(...ys), 1)
-        const k = clamp(Math.min((width - padding * 2) / spanX, (room - 60) / spanY), base * LABEL_ZOOM, base * FOCUS_ZOOM)
+        // 一塊一塊的星系全覽時縮得很小，跳到主題時以實際倍率為準，放大到看得清整個星系
+        const top = layout.clustered ? Math.max(base * FOCUS_ZOOM, FAR_K * 2) : base * FOCUS_ZOOM
+        const k = clamp(Math.min((width - padding * 2) / spanX, (room - 60) / spanY), base * LABEL_ZOOM, top)
         return { k: clamp(k, MIN_K, MAX_K), cx: (Math.max(...xs) + Math.min(...xs)) / 2, cy: (Math.max(...ys) + Math.min(...ys)) / 2 }
       }
       const from = { view: { ...view.current }, orbit: { ...orbit.current } }
@@ -321,7 +366,7 @@ export const GraphView = memo(function GraphView({
         mean.z += p.z / rels.length
       }
       const yaw = from.orbit.yaw + wrap(Math.atan2(mean.x, -mean.z) - from.orbit.yaw)
-      const pitch = HOME.pitch
+      const pitch = layout.pitch
       const projected = rels.map((p) => {
         const r = rotate(p, yaw, pitch)
         const s = perspective(r.z, layout.focal)
@@ -352,10 +397,12 @@ export const GraphView = memo(function GraphView({
         inner: el.firstElementChild as SVGGElement,
         label: el.querySelector<SVGTextElement>('.graph__star-label'),
         star: el.dataset.kind === 'star',
+        region: el.dataset.kind === 'region',
         len: Number(el.dataset.len),
         r: Number(el.dataset.r),
       })),
       edges: [...svg.querySelectorAll<SVGLineElement>('[data-a]')].map((el) => ({ el, a: el.dataset.a!, b: el.dataset.b! })),
+      galaxies: [...svg.querySelectorAll<SVGCircleElement>('[data-galaxy]')].map((el) => ({ el, id: el.dataset.galaxy! })),
     }
   }, [graph])
 
@@ -552,11 +599,21 @@ export const GraphView = memo(function GraphView({
   // 被標出來的節點即使在後半邊也顯示名稱
   const mark = (...ids: string[]) => (!focus ? '' : ids.every((id) => focus.has(id)) ? ' is-focus' : ' is-dim')
 
+  // 一塊一塊的星系：每顆星屬於哪個星系；跨星系的連線平常很淡，選到一顆星或一個主題時，從它出去的連線才亮起來
+  const galaxyOf = useMemo(() => new Map(graph?.stars.map((star) => [star.id, star.conceptIds[0]]) ?? []), [graph])
+  const linkMark = (a: string, b: string) => {
+    if (!layout.clustered) return mark(a, b)
+    const cross = galaxyOf.get(a) !== galaxyOf.get(b) ? ' is-cross' : ''
+    if (!focus) return cross
+    const from = (id: string) => (conceptId ? galaxyOf.get(id) === conceptId : id === selectedStarId)
+    return cross + (from(a) || from(b) ? ' is-focus' : ' is-dim')
+  }
+
   const empty = graph !== null && graph.stars.length === 0
   const picked = graph?.concepts.find((concept) => concept.id === conceptId)
 
   return (
-    <main className={data ? 'graph graph--universe' : 'graph'}>
+    <main className={`graph${data ? ' graph--universe' : ''}${layout.clustered ? ' graph--clustered' : ''}`}>
       <canvas ref={canvasRef} className="graph__sky" aria-hidden="true" />
       <svg
         ref={svgRef}
@@ -578,6 +635,11 @@ export const GraphView = memo(function GraphView({
             <stop offset="0.5" stopColor="#38a3c9" stopOpacity="0.2" />
             <stop offset="1" stopColor="#38a3c9" stopOpacity="0" />
           </radialGradient>
+          <radialGradient id="sb-galaxy">
+            <stop offset="0" stopColor="#7c6cff" stopOpacity="0.16" />
+            <stop offset="0.6" stopColor="#4f7bd8" stopOpacity="0.07" />
+            <stop offset="1" stopColor="#4f7bd8" stopOpacity="0" />
+          </radialGradient>
           <radialGradient id="sb-halo">
             <stop offset="0" stopColor="#a9b8ff" stopOpacity="0.5" />
             <stop offset="1" stopColor="#a9b8ff" stopOpacity="0" />
@@ -595,6 +657,19 @@ export const GraphView = memo(function GraphView({
             <stop offset="1" stopColor="#ffd070" />
           </radialGradient>
         </defs>
+        {/* 星系底下的光暈與大分區的名稱（只有分成一塊一塊星系的宇宙有） */}
+        {layout.clustered &&
+          graph?.concepts.map((concept) => (
+            <circle key={`galaxy-${concept.id}`} className={`graph__galaxy${mark(concept.id)}`} data-galaxy={concept.id} fill="url(#sb-galaxy)" />
+          ))}
+        {layout.clustered &&
+          graph?.regions?.map((region) => (
+            <g key={region.id} data-node={`r:${region.id}`} data-kind="region" data-len={Array.from(region.name).length} data-r={0} className="graph__node graph__region">
+              <g>
+                <text textAnchor="middle">{region.name}</text>
+              </g>
+            </g>
+          ))}
         {graph?.stars.flatMap((star) =>
           star.conceptIds.flatMap((id) => [
             <line key={`${star.id}-${id}`} className={`graph__edge${mark(star.id, id)}`} data-a={star.id} data-b={id} />,
@@ -603,7 +678,7 @@ export const GraphView = memo(function GraphView({
           ]),
         )}
         {graph?.links.map((link) => (
-          <line key={link.id} className={`graph__edge graph__edge--link${mark(link.aId, link.bId)}`} data-a={link.aId} data-b={link.bId}>
+          <line key={link.id} className={`graph__edge graph__edge--link${linkMark(link.aId, link.bId)}`} data-a={link.aId} data-b={link.bId}>
             {link.note && <title>{link.note}</title>}
           </line>
         ))}
@@ -755,21 +830,25 @@ function hideCrowded(placed: Placed[], far: boolean, universe: boolean) {
   const boxes: [number, number, number, number][] = []
   const score = (item: Placed) => {
     const list = item.el.classList
-    return (list.contains('is-selected') ? 8 : 0) + (list.contains('is-focus') ? 4 : 0) + (item.star ? 0 : 2) + item.near
+    // 大分區的名稱最優先（全覽時才有）
+    return (list.contains('is-selected') ? 8 : 0) + (list.contains('is-focus') ? 4 : 0) + (item.region ? 6 : item.star ? 0 : 2) + item.near
   }
   for (const item of placed.sort((a, b) => score(b) - score(a))) {
     const list = item.el.classList
     const lit = list.contains('is-selected') || list.contains('is-focus')
-    // 這個名稱本來就不會顯示（規則和 graph.css 一致）
-    const shown = item.star ? lit || (!far && !list.contains('is-far')) : lit || !(universe && far)
+    // 這個名稱本來就不會顯示（規則和 graph.css 一致；大分區的名稱只在全覽時出現）
+    const shown = item.region ? far : item.star ? lit || (!far && !list.contains('is-far')) : lit || !(universe && far)
     if (!shown) {
       list.remove('is-crowded')
       continue
     }
     const s = item.text
-    const box: [number, number, number, number] = item.star
-      ? [item.x + (item.r + 6) * s, item.y - 9 * s, item.x + (item.r + 8 + item.len * 12.5) * s, item.y + 9 * s]
-      : [item.x - ((item.len * 13 + 20) / 2) * s, item.y - 13 * s, item.x + ((item.len * 13 + 20) / 2) * s, item.y + 13 * s]
+    // 大分區名稱是 22px、字距 0.3em 的字，基線在位置上
+    const box: [number, number, number, number] = item.region
+      ? [item.x - item.len * 14.5 * s, item.y - 22 * s, item.x + item.len * 14.5 * s, item.y + 6 * s]
+      : item.star
+        ? [item.x + (item.r + 6) * s, item.y - 9 * s, item.x + (item.r + 8 + item.len * 12.5) * s, item.y + 9 * s]
+        : [item.x - ((item.len * 13 + 20) / 2) * s, item.y - 13 * s, item.x + ((item.len * 13 + 20) / 2) * s, item.y + 13 * s]
     const hit = !list.contains('is-selected') && boxes.some((b) => box[0] < b[2] && box[2] > b[0] && box[1] < b[3] && box[3] > b[1])
     list.toggle('is-crowded', hit)
     if (!hit) boxes.push(box)

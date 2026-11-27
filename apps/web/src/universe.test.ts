@@ -16,27 +16,43 @@ const entry = (id: string, kind: 'HP' | 'HE' | 'U', version: string, related: st
   supplements: [],
 })
 
-test('手冊宇宙轉成關聯圖：版本是星雲，互相提到的條目只連一次', () => {
+test('手冊宇宙轉成關聯圖：案例線是星系，補充併回原本的星系，依大分區排，互相提到的條目只連一次', () => {
   const universe = {
-    entries: [entry('HP01', 'HP', 'v0.1', ['HE01'], ['A-EP001-01']), entry('HE01', 'HE', 'v0.2', ['HP01']), entry('U1', 'U', 'v0.2')],
+    entries: [
+      entry('HP01', 'HP', 'v0.1', ['HE01'], ['A-EP001-01']),
+      entry('HE01', 'HE', 'v0.2', ['HP01']),
+      entry('U1', 'U', 'v0.3'),
+      entry('HP02', 'HP', 'v0.4'),
+      entry('HP03', 'HP', 'v0.5'),
+    ],
     versions: [
-      { version: 'v0.1', entryIds: ['HP01'], cases: [{ id: 'PB-M', title: '記憶體：從需求假說到週期後段' }] },
-      { version: 'v0.2', entryIds: ['HE01', 'U1'], cases: [] },
-      { version: 'v0.3', entryIds: [], cases: [{ id: 'PB-X', title: 'x' }] },
+      { version: 'v0.1', entryIds: ['HP01'], cases: [{ id: 'PB-MEM', title: '記憶體：從需求假說到週期後段' }] },
+      { version: 'v0.2', entryIds: ['HE01'], cases: [] },
+      { version: 'v0.3', entryIds: ['U1'], cases: [{ id: 'PB-TRADE', title: '他自己的交易方法' }] },
+      { version: 'v0.4', entryIds: ['HP02'], cases: [{ id: 'PB-MEM 補充', title: '記憶體品項' }] },
+      { version: 'v0.5', entryIds: ['HP03'], cases: [{ id: 'PB-ZZZ', title: '沒歸類的：x' }] },
+      { version: 'v0.6', entryIds: [], cases: [{ id: 'PB-X', title: 'x' }] },
     ],
   } as unknown as Universe
   const graph = universeGraph(universe)
   assert.deepEqual(
-    graph.concepts.map((item) => [item.name, item.detail, item.starCount]),
+    graph.concepts.map((item) => [item.id, item.name, item.detail, item.starCount, item.region]),
     [
-      ['記憶體', 'v0.1 加入 · HP01', 1],
-      ['條目 HE01', 'v0.2 加入 · HE01～U1', 2],
+      ['t:PB-MEM', '記憶體', '產業題材｜v0.1、v0.4 加入 · HP01～HP02', 2, 'industry'],
+      ['t:PB-TRADE', '他自己的交易方法', '交易與風控｜v0.3 加入 · U1', 1, 'trade'],
+      ['v:v0.2', '反例', '反例｜v0.2 加入 · HE01', 1, 'counter'],
+      ['t:PB-ZZZ', '沒歸類的', '其他｜v0.5 加入 · HP03', 1, 'other'],
     ],
   )
+  assert.deepEqual(
+    graph.regions?.map((item) => item.name),
+    ['產業題材', '交易與風控', '反例', '其他'],
+  )
   assert.equal(graph.links.length, 1)
-  const [hp, he, u] = graph.stars
+  const [hp, he, u, hp2] = graph.stars
   assert.equal(hp.topic, 'HP01 條目 HP01')
-  assert.deepEqual(hp.conceptIds, ['v:v0.1'])
+  assert.deepEqual(hp.conceptIds, ['t:PB-MEM'])
+  assert.deepEqual(hp2.conceptIds, ['t:PB-MEM'])
   assert.equal(he.fastFailureCount, 1)
   assert.equal(u.successCount, 1)
 })

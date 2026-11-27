@@ -7,6 +7,7 @@ import {
   isShowingCache,
   listUniverses,
   listIdeas,
+  READ_TIMEOUT_MS,
   subscribeOffline,
   suggestConceptsWithAi,
   updateIdea,
@@ -76,7 +77,7 @@ export function App() {
   // 啟動時、回到前景、網路恢復時，以及每 60 秒檢查一次後端
   useEffect(() => {
     const check = () => {
-      fetch('/api/health', { cache: 'no-store' })
+      fetch('/api/health', { cache: 'no-store', signal: AbortSignal.timeout(READ_TIMEOUT_MS) })
         .then((res) => setStatus(res.ok ? 'online' : 'offline'))
         .catch(() => setStatus('offline'))
     }

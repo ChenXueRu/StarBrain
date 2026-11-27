@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { fitView, layoutGraph, SPACING } from './layout'
+import { fitView, layoutClusters, layoutGraph, SPACING } from './layout'
 
 const dist = (a: { x: number; y: number }, b: { x: number; y: number }) => Math.hypot(a.x - b.x, a.y - b.y)
 
@@ -27,6 +27,36 @@ test('layoutGraph：空的、單一節點、連到不存在節點的連線都不
   assert.equal(layoutGraph([], []).size, 0)
   const one = layoutGraph([{ id: 'x' }], [{ source: 'x', target: 'nope' }, { source: 'x', target: 'x' }])
   assert.ok(Number.isFinite(one.get('x')!.x))
+})
+
+test('layoutClusters：星系互不重疊，跨星系的連線不會把星系拉在一起，同一大分區的星系比較近', () => {
+  // 四個星系，每個是一個中心加三顆星；A、B 屬同一區，C、D 屬另一區；A 和 D 之間有很多跨星系的連線
+  const clusters = ['A', 'B', 'C', 'D']
+  const nodes = clusters.flatMap((c) => [c, `${c}1`, `${c}2`, `${c}3`].map((id) => ({ id })))
+  const clusterOf = new Map(clusters.flatMap((c) => [1, 2, 3].map((i) => [`${c}${i}`, c] as const)))
+  const regionOf = new Map([
+    ['A', 'x'],
+    ['B', 'x'],
+    ['C', 'y'],
+    ['D', 'y'],
+  ])
+  const edges = [
+    ...[...clusterOf].map(([id, c]) => ({ source: id, target: c })),
+    ...[1, 2, 3].flatMap((i) => [1, 2, 3].map((j) => ({ source: `A${i}`, target: `D${j}` }))),
+  ]
+  for (const depth of [false, true]) {
+    const points = layoutClusters(nodes, edges, clusterOf, regionOf, depth)
+    assert.deepEqual([...points], [...layoutClusters(nodes, edges, clusterOf, regionOf, depth)])
+    const d3 = (a: string, b: string) => {
+      const p = points.get(a)!
+      const q = points.get(b)!
+      return Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z)
+    }
+    // 每顆星離自己的星系中心，比離別的星系中心近
+    for (const [id, own] of clusterOf) for (const other of clusters) if (other !== own) assert.ok(d3(id, own) < d3(id, other), `${id} 應該靠近 ${own}`)
+    assert.ok(d3('A', 'B') < d3('A', 'D'), '同一區的星系比較近')
+    assert.ok(points.has('r:x') && points.has('r:y'))
+  }
 })
 
 test('fitView：所有節點都落在畫面內；沒有節點時置中', () => {

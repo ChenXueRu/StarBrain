@@ -36,11 +36,22 @@ async function put(request, response) {
 // 電腦關機時，Cloudflare 會回 502/503/504 或 520–530 的錯誤頁，這些也視為沒網路
 const isGatewayError = (status) => status === 502 || status === 503 || status === 504 || (status >= 520 && status <= 530)
 
+// 有快取可用時，網路最多等這麼久；連線卡在半路（沒回應也沒斷）時改用快取，不讓畫面一直轉圈
+const NETWORK_WAIT_MS = 8000
+
+// 網路回應；有備用的快取時最多等 NETWORK_WAIT_MS，逾時當成連不上（回 null）
+function fetchOrGiveUp(request, hasFallback) {
+  const network = fetch(request)
+  if (!hasFallback) return network
+  network.catch(() => {})
+  return Promise.race([network, new Promise((resolve) => setTimeout(() => resolve(null), NETWORK_WAIT_MS))])
+}
+
 // 開頁面：優先拿最新的 index.html；連不到電腦時改用快取的外殼，App 才打得開
 async function networkFirst(request) {
   let response = null
   try {
-    response = await fetch(request)
+    response = await fetchOrGiveUp(request, !!(await caches.match('/')))
   } catch {
     // 連不上，往下用快取
   }
@@ -62,21 +73,18 @@ const isReadEndpoint = (pathname) =>
 
 // 讀取資料：優先拿最新的並存一份；連不到電腦（或 Cloudflare 閘道錯誤）時改回傳上次的副本，並加標頭讓畫面知道是離線資料
 async function dataNetworkFirst(request) {
+  const cache = await caches.open(DATA_CACHE)
+  const cached = await cache.match(request)
   let response = null
   try {
-    response = await fetch(request)
+    response = await fetchOrGiveUp(request, !!cached)
   } catch {
     // 連不上，往下用副本
   }
   if (response && !isGatewayError(response.status)) {
-    if (response.ok) {
-      const cache = await caches.open(DATA_CACHE)
-      await cache.put(request, response.clone())
-    }
+    if (response.ok) await cache.put(request, response.clone())
     return response
   }
-  const cache = await caches.open(DATA_CACHE)
-  const cached = await cache.match(request)
   if (!cached) return response ?? Response.error()
   const headers = new Headers(cached.headers)
   headers.set('X-StarBrain-Offline', '1')

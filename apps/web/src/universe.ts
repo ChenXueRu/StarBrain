@@ -7,10 +7,110 @@ export const KIND_NAME: Record<UniverseEntryKind, string> = { HP: '模式', HE: 
 
 export const DISCLAIMER = '這裡是推測主持人怎麼想的推理，不是投資建議。「他怎麼想」是推理；事情是否成真，要看卡片的核驗狀態。'
 
-// 手冊宇宙畫成關聯圖：每一條是一顆星，同一版加入的條目聚成一團星雲，內文互相提到的用虛線連起來。
-// 反例用警示色的環、使用方式用亮的星，和「我的宇宙」共用同一套畫法
+// 大分區：StarBrain 自己依案例線歸的類（助手推論，不是手冊原有的分類），讓同一類的星系靠在一起。
+// 對照表以案例線編號為準；不在表裡的案例線歸到「其他」，沒有案例線的版本（例如反例）依條目類別
+export const REGIONS = [
+  { id: 'industry', name: '產業題材' },
+  { id: 'trade', name: '交易與風控' },
+  { id: 'macro', name: '總經與政策' },
+  { id: 'research', name: '研究與理財' },
+  { id: 'counter', name: '反例' },
+  { id: 'other', name: '其他' },
+] as const
+export type RegionId = (typeof REGIONS)[number]['id']
+
+export const REGION_NOTE = '星系的大分區是 StarBrain 依案例線自己歸的類（助手推論），不是手冊原有的分類。'
+
+const CASE_REGION: Record<string, RegionId> = {
+  'PB-C02': 'industry',
+  'PB-MEM': 'industry',
+  'PB-PWR': 'industry',
+  'PB-CPU': 'industry',
+  'PB-COOL': 'industry',
+  'PB-ASIC': 'industry',
+  'PB-GB': 'industry',
+  'PB-TSLA': 'industry',
+  'PB-SW': 'industry',
+  'PB-TSMC': 'industry',
+  'PB-OPT': 'industry',
+  'PB-PCB': 'industry',
+  'PB-AAPL': 'industry',
+  'PB-NVDA': 'industry',
+  'PB-PAS': 'industry',
+  'PB-NEW': 'industry',
+  'PB-IC': 'industry',
+  'PB-BIGTECH': 'industry',
+  'PB-FDRY': 'industry',
+  'PB-GAME': 'industry',
+  'PB-NET': 'industry',
+  'PB-CE': 'industry',
+  'PB-RISK': 'trade',
+  'PB-LEV': 'trade',
+  'PB-TRADE': 'trade',
+  'PB-RECENT': 'trade',
+  'PB-RECENT2': 'trade',
+  'PB-TWD': 'macro',
+  'PB-CN': 'macro',
+  'PB-TARIFF': 'macro',
+  'PB-MAT': 'macro',
+  'PB-MACRO': 'macro',
+  'PB-VAL': 'research',
+  'PB-FIN': 'research',
+  'PB-RES': 'research',
+}
+
+type Version = Universe['versions'][number]
+type Topic = { id: string; versions: Version[]; cases: Version['cases']; entryIds: string[] }
+
+// 案例線編號：補充既有案例線的版本寫成「PB-MEM 補充」，取前面的編號
+const caseKey = (id: string) => id.split(/\s/)[0]
+
+// 主題（星系）：每一版新開的案例線是一個主題；只「補充」既有案例線的版本，併回那條案例線原本的主題；
+// 沒有案例線的版本自成一個主題。同一版開了好幾條案例線時，資料裡沒寫哪條條目屬於哪條線，所以放在一起
+export function topicsOf(universe: Universe): Topic[] {
+  const topics: Topic[] = []
+  const byCase = new Map<string, Topic>()
+  for (const version of universe.versions) {
+    if (version.entryIds.length === 0) continue
+    const fresh = version.cases.filter((item) => !byCase.has(caseKey(item.id)))
+    const existing = version.cases.length > 0 && fresh.length === 0 ? byCase.get(caseKey(version.cases[0].id)) : undefined
+    if (existing) {
+      existing.versions.push(version)
+      existing.entryIds.push(...version.entryIds)
+      continue
+    }
+    const topic: Topic = {
+      id: fresh.length > 0 ? `t:${fresh.map((item) => caseKey(item.id)).join('+')}` : `v:${version.version}`,
+      versions: [version],
+      cases: fresh,
+      entryIds: [...version.entryIds],
+    }
+    for (const item of fresh) byCase.set(caseKey(item.id), topic)
+    topics.push(topic)
+  }
+  return topics
+}
+
+// 主題的大分區：案例線裡最多的那一類（一樣多時取前面的）；沒有案例線時，全是反例就是「反例」
+function regionOf(universe: Universe, topic: Topic): RegionId {
+  if (topic.cases.length === 0) {
+    const kinds = new Set(universe.entries.filter((entry) => topic.entryIds.includes(entry.id)).map((entry) => entry.kind))
+    return kinds.size === 1 && kinds.has('HE') ? 'counter' : 'other'
+  }
+  const count = new Map<RegionId, number>()
+  for (const item of topic.cases) {
+    const region = CASE_REGION[caseKey(item.id)] ?? 'other'
+    count.set(region, (count.get(region) ?? 0) + 1)
+  }
+  return [...count.entries()].reduce((best, next) => (next[1] > best[1] ? next : best))[0]
+}
+
+// 手冊宇宙畫成關聯圖：每一條是一顆星，同一個主題的條目聚成一個星系，同一大分區的星系靠在一起；
+// 內文互相提到的用虛線連起來。反例用警示色的環、使用方式用亮的星，和「我的宇宙」共用同一套畫法
 export function universeGraph(universe: Universe): Graph {
-  const versionOf = new Map(universe.versions.flatMap((item) => item.entryIds.map((id) => [id, `v:${item.version}`] as const)))
+  const topics = topicsOf(universe)
+  const region = new Map(topics.map((topic) => [topic.id, regionOf(universe, topic)]))
+  const topicOf = new Map(topics.flatMap((topic) => topic.entryIds.map((id) => [id, topic.id] as const)))
   const stars: GraphStar[] = universe.entries.map((entry) => ({
     id: entry.id,
     topic: `${entry.id} ${entry.title}`,
@@ -30,7 +130,7 @@ export function universeGraph(universe: Universe): Graph {
     fastFailureCount: entry.kind === 'HE' ? 1 : 0,
     filledLayers: [],
     lastOccurredAt: null,
-    conceptIds: versionOf.has(entry.id) ? [versionOf.get(entry.id)!] : [],
+    conceptIds: topicOf.has(entry.id) ? [topicOf.get(entry.id)!] : [],
   }))
   const seen = new Set<string>()
   const links = universe.entries.flatMap((entry) =>
@@ -41,29 +141,35 @@ export function universeGraph(universe: Universe): Graph {
       return [{ id: key, aId: entry.id, bId: other, note: null, createdAt: '' }]
     }),
   )
-  return {
-    stars,
-    concepts: universe.versions
-      .filter((item) => item.entryIds.length > 0)
-      .map((item) => ({ id: `v:${item.version}`, name: topicName(universe, item), detail: topicDetail(item), starCount: item.entryIds.length })),
-    links,
-  }
+  const order: RegionId[] = REGIONS.map((item) => item.id)
+  const regionName = (id: RegionId) => REGIONS.find((item) => item.id === id)!.name
+  // 主題清單（快捷鍵 1～9）依大分區排，同一區裡照手冊的順序
+  const concepts = topics
+    .map((topic) => ({
+      id: topic.id,
+      name: topicName(universe, topic),
+      detail: `${regionName(region.get(topic.id)!)}｜${topicDetail(topic)}`,
+      starCount: topic.entryIds.length,
+      region: region.get(topic.id)!,
+    }))
+    .sort((a, b) => order.indexOf(a.region) - order.indexOf(b.region))
+  const used = new Set(concepts.map((item) => item.region))
+  return { stars, concepts, links, regions: REGIONS.filter((item) => used.has(item.id)).map(({ id, name }) => ({ id, name })) }
 }
 
-type Version = Universe['versions'][number]
-
-// 主題名稱：這一版的案例線（取「：」前面的短名，例如「記憶體」）；沒有案例線時用條目類別或第一條的標題
-function topicName(universe: Universe, item: Version) {
-  if (item.cases.length > 0) return item.cases.map((c) => c.title.split(/[：:]/)[0].trim()).join('／')
-  const entries = universe.entries.filter((entry) => item.entryIds.includes(entry.id))
+// 主題名稱：案例線取「：」前面的短名，例如「記憶體」；沒有案例線時用條目類別或第一條的標題
+function topicName(universe: Universe, topic: Topic) {
+  if (topic.cases.length > 0) return topic.cases.map((c) => c.title.split(/[：:]/)[0].trim()).join('／')
+  const entries = universe.entries.filter((entry) => topic.entryIds.includes(entry.id))
   if (entries.length > 0 && entries.every((entry) => entry.kind === entries[0].kind) && entries[0].kind !== 'HP') return KIND_NAME[entries[0].kind]
-  return entries[0]?.title.split(/[，：（(]/)[0].trim() || item.version
+  return entries[0]?.title.split(/[，：（(]/)[0].trim() || topic.versions[0].version
 }
 
-function topicDetail(item: Version) {
-  const first = item.entryIds[0]
-  const last = item.entryIds[item.entryIds.length - 1]
-  return `${item.version} 加入 · ${first === last ? first : `${first}～${last}`}`
+function topicDetail(topic: Topic) {
+  const versions = topic.versions.map((item) => item.version).join('、')
+  const first = topic.entryIds[0]
+  const last = topic.entryIds[topic.entryIds.length - 1]
+  return `${versions} 加入 · ${first === last ? first : `${first}～${last}`}`
 }
 
 // 內文的一小段：一般文字、粗體、程式碼、引用標記、卡片編號、條目編號
