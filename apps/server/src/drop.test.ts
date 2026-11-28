@@ -99,6 +99,36 @@ describe('資料夾收件匣', () => {
     }
   })
 
+  test('AI 改寫同一筆（同檔名、同 source、同 created_at、內容不同）：取代前一版，不另開事件', () => {
+    const dir = tempDir()
+    const db = openDb(':memory:')
+    try {
+      writeFileSync(join(dir, 'SB_x.json'), JSON.stringify(FULL))
+      assert.ok(processDropFile(db, dir, 'SB_x.json', quiet).ok)
+      // 雲端硬碟同名時可能加上「 (1)」
+      writeFileSync(join(dir, 'SB_x (1).json'), JSON.stringify({ ...FULL, title: '週末要不要去露營：改寫版', concepts: ['戶外'], action_result: '改成下個月' }))
+      const revised = processDropFile(db, dir, 'SB_x (1).json', quiet)
+      assert.ok(revised.ok && revised.result.revised && !revised.result.duplicate)
+      assert.equal((db.prepare('SELECT COUNT(*) AS n FROM stars').get() as { n: number }).n, 1)
+      assert.equal((db.prepare('SELECT COUNT(*) AS n FROM records').get() as { n: number }).n, 1)
+      assert.equal((db.prepare('SELECT topic FROM stars').get() as { topic: string }).topic, '週末要不要去露營：改寫版')
+      assert.equal((db.prepare('SELECT conclusion FROM records').get() as { conclusion: string }).conclusion, '改成下個月')
+      assert.deepEqual(
+        db.prepare('SELECT c.name FROM concepts c JOIN star_concepts sc ON sc.concept_id = c.id').all().map((row) => row.name),
+        ['戶外'],
+      )
+
+      // created_at 不同就是另一筆
+      writeFileSync(join(dir, 'SB_x.json'), JSON.stringify({ ...FULL, title: '另一件事', created_at: '2026-11-27T10:00:00+08:00' }))
+      const other = processDropFile(db, dir, 'SB_x.json', quiet)
+      assert.ok(other.ok && !other.result.revised && other.result.isNewStar)
+      assert.equal((db.prepare('SELECT COUNT(*) AS n FROM records').get() as { n: number }).n, 2)
+    } finally {
+      db.close()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test('失敗：移到 Failed 並寫 .error.log，資料庫不變', () => {
     const dir = tempDir()
     const db = openDb(':memory:')

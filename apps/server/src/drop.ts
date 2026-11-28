@@ -23,6 +23,8 @@ const MAX_BYTES = 1_000_000
 export type DropEntry = {
   topic: string
   concepts: string[]
+  // 這一筆是誰、哪個時間點寫的（source 與 created_at 原文）；同檔名又同一筆的改寫版用來取代前一版。沒寫 created_at 時是 null
+  revisionOf: string | null
   record: {
     problem: string
     awareness: string | null
@@ -84,9 +86,11 @@ export function parseDrop(text: string, fallbackTime = now()): DropEntry {
     occurredAt = new Date(created).toISOString()
   }
 
+  const source = typeof item.source === 'string' ? item.source.trim() : ''
   return {
     topic: clip(title, TOPIC_MAX),
     concepts: concepts.slice(0, STAR_CONCEPT_LIMIT),
+    revisionOf: created ? `${source}|${created}` : null,
     record: {
       // 起因沒寫時用標題，紀錄才有內容可看
       problem: optionalText(item.trigger, 'trigger') ?? title,
@@ -102,14 +106,26 @@ export function parseDrop(text: string, fallbackTime = now()): DropEntry {
   }
 }
 
-export type DropResult = { starId: string; recordId: string; isNewStar: boolean; duplicate: boolean; concepts: string[] }
+export type DropResult = { starId: string; recordId: string; isNewStar: boolean; duplicate: boolean; revised: boolean; concepts: string[] }
 
-// 寫入資料庫（一個交易）：主題完全相同（不分大小寫）的事件就記到那顆星底下，否則新增一顆星；
-// 檔案內容的雜湊當作 client_ref，同一份內容重複放進來不會記兩次
-export function importDrop(db: DatabaseSync, entry: DropEntry, contentHash: string): DropResult {
-  const clientRef = `drop-${contentHash.slice(0, 40)}`
-  const existing = db.prepare('SELECT id, star_id FROM records WHERE client_ref = ?').get(clientRef) as { id: string; star_id: string } | undefined
-  if (existing) return { starId: existing.star_id, recordId: existing.id, isNewStar: false, duplicate: true, concepts: [] }
+// 同一筆的識別：檔名（去掉雲端硬碟同名時加的「 (1)」）＋ source ＋ created_at
+const revisionRef = (file: string, revisionOf: string) =>
+  `drop-rev-${createHash('sha256')
+    .update(`${file.replace(/ \(\d+\)(?=\.json$)/i, '').toLowerCase()}|${revisionOf}`)
+    .digest('hex')
+    .slice(0, 40)}`
+
+// 寫入資料庫（一個交易）：主題完全相同（不分大小寫）的事件就記到那顆星底下，否則新增一顆星。
+// 同一份內容重複放進來不會記兩次；AI 改寫同一筆（檔名、source、created_at 都一樣，內容不同）時，用新版本取代前一版，不另開事件
+export function importDrop(db: DatabaseSync, entry: DropEntry, contentHash: string, file = ''): DropResult {
+  // 舊的紀錄用內容雜湊當 client_ref
+  const contentRef = `drop-${contentHash.slice(0, 40)}`
+  const find = (ref: string) => db.prepare('SELECT id, star_id FROM records WHERE client_ref = ?').get(ref) as { id: string; star_id: string } | undefined
+  const same = find(contentRef)
+  if (same) return { starId: same.star_id, recordId: same.id, isNewStar: false, duplicate: true, revised: false, concepts: [] }
+  const clientRef = file && entry.revisionOf ? revisionRef(file, entry.revisionOf) : contentRef
+  const earlier = clientRef === contentRef ? undefined : find(clientRef)
+  if (earlier) return reviseDrop(db, entry, earlier)
   return transaction(db, () => {
     const time = now()
     const same = db.prepare('SELECT id FROM stars WHERE lower(trim(topic)) = lower(?) ORDER BY created_at LIMIT 1').get(entry.topic) as
@@ -121,7 +137,42 @@ export function importDrop(db: DatabaseSync, entry: DropEntry, contentHash: stri
     const recordId = randomUUID()
     insertRow(db, 'records', { id: recordId, starId, ...entry.record, source: 'ai', clientRef, createdAt: time, updatedAt: time })
     const concepts = entry.concepts.length > 0 ? applyStarConcepts(db, starId, entry.concepts, 'add').map((c) => c.name) : []
-    return { starId, recordId, isNewStar: !same, duplicate: false, concepts }
+    return { starId, recordId, isNewStar: !same, duplicate: false, revised: false, concepts }
+  })
+}
+
+// 改寫版取代前一版：紀錄內容整份換新；那顆星只有這一筆紀錄時，標題與概念也換成新版的，否則只補上新的概念
+function reviseDrop(db: DatabaseSync, entry: DropEntry, earlier: { id: string; star_id: string }): DropResult {
+  return transaction(db, () => {
+    const time = now()
+    const r = entry.record
+    const previous = db.prepare('SELECT * FROM records WHERE id = ?').get(earlier.id) as Record<string, unknown>
+    const unchanged =
+      previous.problem === r.problem &&
+      previous.awareness === r.awareness &&
+      previous.idea === r.idea &&
+      previous.mindset === r.mindset &&
+      previous.thinking === r.thinking &&
+      previous.viewpoint === r.viewpoint &&
+      previous.conclusion === r.conclusion &&
+      previous.outcome === r.outcome &&
+      previous.occurred_at === r.occurredAt
+    db.prepare(
+      'UPDATE records SET problem = ?, awareness = ?, idea = ?, mindset = ?, thinking = ?, viewpoint = ?, conclusion = ?, outcome = ?, occurred_at = ?, updated_at = ? WHERE id = ?',
+    ).run(r.problem, r.awareness, r.idea, r.mindset, r.thinking, r.viewpoint, r.conclusion, r.outcome, r.occurredAt, time, earlier.id)
+    const only = (db.prepare('SELECT COUNT(*) AS n FROM records WHERE star_id = ?').get(earlier.star_id) as { n: number }).n === 1
+    const topic = db.prepare('SELECT topic FROM stars WHERE id = ?').get(earlier.star_id) as { topic: string }
+    if (only) db.prepare('UPDATE stars SET topic = ?, updated_at = ? WHERE id = ?').run(entry.topic, time, earlier.star_id)
+    else db.prepare('UPDATE stars SET updated_at = ? WHERE id = ?').run(time, earlier.star_id)
+    const concepts = only || entry.concepts.length > 0 ? applyStarConcepts(db, earlier.star_id, entry.concepts, only ? 'replace' : 'add').map((c) => c.name) : []
+    return {
+      starId: earlier.star_id,
+      recordId: earlier.id,
+      isNewStar: false,
+      duplicate: unchanged && (!only || topic.topic === entry.topic),
+      revised: true,
+      concepts,
+    }
   })
 }
 
@@ -145,12 +196,13 @@ export function processDropFile(db: DatabaseSync, dir: string, file: string, log
     if (statSync(path).size > MAX_BYTES) throw new Error(`檔案太大（超過 ${MAX_BYTES} bytes）`)
     const buffer = readFileSync(path)
     const entry = parseDrop(buffer.toString('utf8'))
-    const result = importDrop(db, entry, createHash('sha256').update(buffer).digest('hex'))
+    const result = importDrop(db, entry, createHash('sha256').update(buffer).digest('hex'), file)
     moveTo(dir, file, PROCESSED)
+    const what = result.revised ? '改寫版，取代同一筆的前一版' : result.isNewStar ? '新事件' : '記到既有事件'
     log(
       result.duplicate
         ? `資料夾收件匣：${file} 已經匯入過，只移到 ${PROCESSED}/`
-        : `資料夾收件匣：已匯入 ${file}（${result.isNewStar ? '新事件' : '記到既有事件'}「${entry.topic}」${result.concepts.length ? `，概念 ${result.concepts.join('、')}` : ''}）`,
+        : `資料夾收件匣：已匯入 ${file}（${what}「${entry.topic}」${result.concepts.length ? `，概念 ${result.concepts.join('、')}` : ''}）`,
     )
     return { ok: true as const, result }
   } catch (err) {
