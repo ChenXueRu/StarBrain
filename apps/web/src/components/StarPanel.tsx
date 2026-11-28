@@ -1,64 +1,140 @@
-import { Columns3, Trash2, X } from 'lucide-react'
+import { Columns3, Link2, Pencil, Trash2, X } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { deleteStar, getRelated, getStar, setStarConcepts, updateRecord, updateStar } from '../api'
-import type { RecordChanges, RelatedStar, StarChanges, StarDetail, StarRecord } from '../api'
-import { flowSteps } from '../flow'
+import { createLink, deleteLink, deleteRecord, deleteStar, getGraph, getRelated, getStar, setStarConcepts, updateRecord, updateStar } from '../api'
+import type { GraphStar, Outcome, RecordChanges, RelatedStar, StarChanges, StarDetail, StarLink, StarRecord } from '../api'
+import { OUTCOME_LABEL, STEPS, flowSteps } from '../flow'
 import { knownStar, takeStarDetail } from '../starCache'
 import { formatDateTime, KIND_LABEL } from '../starUtils'
+import { ConfirmDialog } from './ConfirmDialog'
 import { Flow } from './Flow'
 
 type Props = {
   starId: string
+  initialRecordId?: string | null
   onClose: () => void
   onChanged: () => void
   // 打開相似事件的並排對比
   onCompare: (starId: string) => void
-  onOpenStar: (starId: string) => void
+  // 比較同一事件的歷次判斷
+  onCompareHistory: (starId: string) => void
+  onOpenStar: (starId: string, recordId?: string) => void
 }
 
 const CONCEPT_MAX = 20
 const CONCEPT_LIMIT = 8
+const OUTCOMES: Outcome[] = ['success', 'failure', 'unknown']
 
 type RecordItemProps = {
   record: StarRecord
   selected: boolean
   onSelect: () => void
-  // 儲存「換角度」後呼叫；失敗時丟出錯誤，由這裡顯示
-  onSaveMindset: (changes: RecordChanges) => Promise<void>
+  onSaveRecord: (changes: RecordChanges) => Promise<void>
+  onDeleteRecord: () => Promise<void>
 }
 
-function RecordItem({ record, selected, onSelect, onSaveMindset }: RecordItemProps) {
+function RecordItem({ record, selected, onSelect, onSaveRecord, onDeleteRecord }: RecordItemProps) {
   const [editing, setEditing] = useState(false)
-  const [text, setText] = useState('')
+  const [draft, setDraft] = useState({
+    problem: record.problem,
+    awareness: record.awareness ?? '',
+    idea: record.idea ?? '',
+    mindset: record.mindset ?? '',
+    thinking: record.thinking ?? '',
+    viewpoint: record.viewpoint ?? '',
+    conclusion: record.conclusion ?? '',
+    outcome: record.outcome,
+  })
+  const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
 
   const startEdit = () => {
-    setText(record.mindset ?? '')
+    setDraft({
+      problem: record.problem,
+      awareness: record.awareness ?? '',
+      idea: record.idea ?? '',
+      mindset: record.mindset ?? '',
+      thinking: record.thinking ?? '',
+      viewpoint: record.viewpoint ?? '',
+      conclusion: record.conclusion ?? '',
+      outcome: record.outcome,
+    })
     setError('')
     setEditing(true)
   }
 
   const saveEdit = async () => {
+    const problem = draft.problem.trim()
+    if (!problem) {
+      setError('起因不能是空的')
+      return
+    }
+    setSaving(true)
+    setError('')
     try {
-      const next = text.trim()
-      await onSaveMindset({ mindset: next === '' ? null : next })
+      const opt = (v: string) => (v.trim() === '' ? null : v.trim())
+      await onSaveRecord({
+        problem,
+        awareness: opt(draft.awareness),
+        idea: opt(draft.idea),
+        mindset: opt(draft.mindset),
+        thinking: opt(draft.thinking),
+        viewpoint: opt(draft.viewpoint),
+        conclusion: opt(draft.conclusion),
+        outcome: draft.outcome,
+      })
       setEditing(false)
     } catch (err) {
       setError(err instanceof Error ? err.message : '儲存失敗')
+    } finally {
+      setSaving(false)
     }
   }
+
+  const quickOutcome = async (next: Outcome) => {
+    if (next === record.outcome || saving) return
+    setSaving(true)
+    setError('')
+    try {
+      await onSaveRecord({ outcome: next })
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '更新結果失敗')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const [confirmDelete, setConfirmDelete] = useState(false)
+
+  const removeRecord = async () => {
+    setConfirmDelete(false)
+    setSaving(true)
+    setError('')
+    try {
+      await onDeleteRecord()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '刪除失敗')
+      setSaving(false)
+    }
+  }
+
+  const summaryParts = [
+    record.viewpoint?.trim() ? `判斷：${record.viewpoint.trim()}` : '',
+    record.conclusion?.trim() ? `行動：${record.conclusion.trim()}` : '',
+  ].filter(Boolean)
 
   return (
     <li className={selected ? 'record record--on' : 'record'}>
       <div className="record__meta">
         <span className="record__date">{formatDateTime(record.occurredAt)}</span>
+        <span className={`compare__outcome compare__outcome--${record.outcome}`}>{OUTCOME_LABEL[record.outcome]}</span>
         <span className={`record__kind record__kind--${record.kind}`}>{KIND_LABEL[record.kind]}</span>
       </div>
       <button type="button" className="record__select" aria-pressed={selected} onClick={onSelect}>
         {record.problem}
         <span className="record__steps">{flowSteps(record).length} 步</span>
       </button>
+      {summaryParts.length > 0 && <p className="record__summary">{summaryParts.join('｜')}</p>}
       {(record.aiAnswer ?? '').trim() !== '' && (
         <div className="ai-view">
           <span className="ai-view__label">AI 觀點</span>
@@ -66,38 +142,85 @@ function RecordItem({ record, selected, onSelect, onSaveMindset }: RecordItemPro
         </div>
       )}
       {editing ? (
-        <div className="field record__edit">
-          <span className="field__label">換角度</span>
-          <textarea
-            className="field__control"
-            rows={2}
-            aria-label="換角度補充"
-            value={text}
-            placeholder="補充（選填）"
-            onChange={(e) => setText(e.target.value)}
-          />
+        <div className="record__edit">
+          {STEPS.map(({ key, label, hint }) => (
+            <label className="field" key={key}>
+              <span className="field__label">{label}</span>
+              <textarea
+                className="field__control"
+                rows={key === 'problem' ? 2 : 2}
+                value={draft[key]}
+                placeholder={hint}
+                onChange={(e) => setDraft({ ...draft, [key]: e.target.value })}
+              />
+            </label>
+          ))}
+          <div className="record__quick-outcome" role="group" aria-label="結果">
+            {OUTCOMES.map((value) => (
+              <button
+                key={value}
+                type="button"
+                className={draft.outcome === value ? 'chip chip--on' : 'chip'}
+                aria-pressed={draft.outcome === value}
+                onClick={() => setDraft({ ...draft, outcome: value })}
+              >
+                {OUTCOME_LABEL[value]}
+              </button>
+            ))}
+          </div>
           {error && <p className="form-error">{error}</p>}
           <div className="category-add">
-            <button type="button" className="button" onClick={() => void saveEdit()}>
-              儲存
+            <button type="button" className="button" disabled={saving} onClick={() => void saveEdit()}>
+              {saving ? '儲存中…' : '儲存'}
             </button>
-            <button type="button" className="button" onClick={() => setEditing(false)}>
+            <button type="button" className="button" disabled={saving} onClick={() => setEditing(false)}>
               取消
             </button>
           </div>
         </div>
       ) : (
         selected && (
-          <button type="button" className="chip" onClick={startEdit}>
-            補上換角度
-          </button>
+          <div className="record__actions">
+            <div className="record__quick-outcome" role="group" aria-label="快速更新結果">
+              {OUTCOMES.map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  className={record.outcome === value ? 'chip chip--on' : 'chip'}
+                  aria-pressed={record.outcome === value}
+                  disabled={saving}
+                  onClick={() => void quickOutcome(value)}
+                >
+                  {OUTCOME_LABEL[value]}
+                </button>
+              ))}
+            </div>
+            <div className="record__action-row">
+              <button type="button" className="chip" disabled={saving} onClick={startEdit}>
+                <Pencil size={13} /> 編輯紀錄
+              </button>
+              <button type="button" className="chip chip--danger" disabled={saving} onClick={() => setConfirmDelete(true)}>
+                <Trash2 size={13} /> 刪除
+              </button>
+            </div>
+            {error && <p className="form-error">{error}</p>}
+          </div>
         )
       )}
+      <ConfirmDialog
+        open={confirmDelete}
+        title="刪除紀錄"
+        message="確定要刪除這筆紀錄嗎？刪除後無法復原。"
+        confirmLabel="刪除"
+        danger
+        onConfirm={() => void removeRecord()}
+        onCancel={() => setConfirmDelete(false)}
+      />
     </li>
   )
 }
 
-export function StarPanel({ starId, onClose, onChanged, onCompare, onOpenStar }: Props) {
+export function StarPanel({ starId, initialRecordId = null, onClose, onChanged, onCompare, onCompareHistory, onOpenStar }: Props) {
   // 關聯圖裡已經有主題：先用它畫出面板，只有紀錄要等網路
   const [summary] = useState(() => knownStar(starId))
   const [star, setStar] = useState<StarDetail | null>(null)
@@ -107,7 +230,17 @@ export function StarPanel({ starId, onClose, onChanged, onCompare, onOpenStar }:
   const [newConcept, setNewConcept] = useState('')
   const [loadError, setLoadError] = useState('')
   const [error, setError] = useState('')
-  const [recordId, setRecordId] = useState<string | null>(null)
+  const [recordId, setRecordId] = useState<string | null>(initialRecordId)
+  const [confirmDeleteStar, setConfirmDeleteStar] = useState(false)
+  const [linkOpen, setLinkOpen] = useState(false)
+  const [linkQuery, setLinkQuery] = useState('')
+  const [linkNote, setLinkNote] = useState('')
+  const [allStars, setAllStars] = useState<GraphStar[]>([])
+  const [links, setLinks] = useState<StarLink[]>([])
+
+  useEffect(() => {
+    setRecordId(initialRecordId)
+  }, [initialRecordId])
 
   const applyDetail = useCallback((detail: StarDetail) => {
     setStar(detail)
@@ -123,6 +256,12 @@ export function StarPanel({ starId, onClose, onChanged, onCompare, onOpenStar }:
     getRelated(starId)
       .then(setRelated)
       .catch(() => setRelated([]))
+    getGraph()
+      .then((g) => {
+        setAllStars(g.stars)
+        setLinks(g.links.filter((l) => l.aId === starId || l.bId === starId))
+      })
+      .catch(() => {})
   }, [starId])
 
   useEffect(() => {
@@ -197,9 +336,36 @@ export function StarPanel({ starId, onClose, onChanged, onCompare, onOpenStar }:
     if (await saveConcepts([...star.concepts.map((concept) => concept.name), name])) setNewConcept('')
   }
 
+  const addManualLink = async (otherId: string) => {
+    setError('')
+    try {
+      await createLink(starId, otherId, linkNote.trim() || undefined)
+      setLinkOpen(false)
+      setLinkQuery('')
+      setLinkNote('')
+      loadRelated()
+      onChanged()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '連結失敗')
+    }
+  }
+
+  const removeManualLink = async (otherId: string) => {
+    const found = links.find((l) => (l.aId === starId && l.bId === otherId) || (l.bId === starId && l.aId === otherId))
+    if (!found) return
+    setError('')
+    try {
+      await deleteLink(found.id)
+      loadRelated()
+      onChanged()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : '取消連結失敗')
+    }
+  }
+
   const remove = async () => {
     if (!star) return
-    if (!window.confirm(`刪除「${star.topic}」與它的 ${star.recordCount} 筆紀錄？`)) return
+    setConfirmDeleteStar(false)
     setError('')
     try {
       await deleteStar(starId)
@@ -283,30 +449,91 @@ export function StarPanel({ starId, onClose, onChanged, onCompare, onOpenStar }:
 
             {error && <p className="form-error">{error}</p>}
 
-            {related.length > 0 && (
+            {star && (
               <section className="settings-section">
-                <h3>相似事件</h3>
-                <ul className="related">
-                  {related.map((item) => (
-                    <li key={item.star.id}>
-                      <button type="button" className="link-button related__topic" onClick={() => onOpenStar(item.star.id)}>
-                        {item.star.topic}
-                      </button>
-                      <span className="related__why">
-                        {[item.shared.join('、'), item.linked ? '手動連結' : ''].filter(Boolean).join('｜') || '主題相近'}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-                <button type="button" className="button related__compare" onClick={() => onCompare(starId)}>
-                  <Columns3 size={16} /> 並排對比，找盲區
-                </button>
+                <div className="section-head">
+                  <h3>相似與關聯事件</h3>
+                  <button type="button" className="chip" onClick={() => setLinkOpen((open) => !open)}>
+                    <Link2 size={14} /> {linkOpen ? '收起' : '手動連結'}
+                  </button>
+                </div>
+                {linkOpen && (
+                  <div className="link-picker">
+                    <input
+                      type="search"
+                      className="field__control"
+                      aria-label="搜尋要連結的事件"
+                      placeholder="搜尋要連結的事件…"
+                      value={linkQuery}
+                      onChange={(e) => setLinkQuery(e.target.value)}
+                    />
+                    <input
+                      className="field__control"
+                      aria-label="連結備註"
+                      placeholder="關聯原因（選填，例如：都因時間壓力急著下決定）"
+                      maxLength={200}
+                      value={linkNote}
+                      onChange={(e) => setLinkNote(e.target.value)}
+                    />
+                    <ul className="link-picker__list">
+                      {allStars
+                        .filter((other) => other.id !== starId && (!linkQuery.trim() || other.topic.toLowerCase().includes(linkQuery.trim().toLowerCase())))
+                        .slice(0, 8)
+                        .map((other) => (
+                          <li key={other.id}>
+                            <button type="button" className="link-picker__item" onClick={() => void addManualLink(other.id)}>
+                              <span>{other.topic}</span>
+                              <small>{other.recordCount} 次</small>
+                            </button>
+                          </li>
+                        ))}
+                    </ul>
+                  </div>
+                )}
+                {related.length > 0 ? (
+                  <>
+                    <ul className="related">
+                      {related.map((item) => (
+                        <li key={item.star.id}>
+                          <button type="button" className="link-button related__topic" onClick={() => onOpenStar(item.star.id)}>
+                            {item.star.topic}
+                          </button>
+                          <span className="related__why">
+                            {[item.shared.join('、'), item.linked ? '手動連結' : ''].filter(Boolean).join('｜') || '主題相近'}
+                            {item.linked && (
+                              <button
+                                type="button"
+                                className="related__unlink"
+                                aria-label={`移除與「${item.star.topic}」的手動連結`}
+                                onClick={() => void removeManualLink(item.star.id)}
+                              >
+                                <X size={12} />
+                              </button>
+                            )}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                    <button type="button" className="button related__compare" onClick={() => onCompare(starId)}>
+                      <Columns3 size={16} /> 並排對比，找盲區
+                    </button>
+                  </>
+                ) : (
+                  <p className="panel__hint">還沒有相連的事件。加上概念或手動連結，就能並排比較。</p>
+                )}
               </section>
             )}
 
             {star && star.records.length > 0 && (
               <section className="settings-section">
-                <h3>紀錄（{star.records.length}）</h3>
+                <div className="section-head">
+                  <h3>紀錄（{star.records.length}）</h3>
+                  {star.records.length >= 2 && (
+                    <button type="button" className="chip" onClick={() => onCompareHistory(starId)}>
+                      <Columns3 size={14} /> 比較歷次判斷
+                    </button>
+                  )}
+                </div>
                 <ul className="record-list">
                   {[...star.records].reverse().map((record) => (
                     <RecordItem
@@ -314,8 +541,13 @@ export function StarPanel({ starId, onClose, onChanged, onCompare, onOpenStar }:
                       record={record}
                       selected={record.id === selectedRecord?.id}
                       onSelect={() => setRecordId(record.id)}
-                      onSaveMindset={async (changes) => {
+                      onSaveRecord={async (changes) => {
                         await updateRecord(record.id, changes)
+                        await load()
+                        onChanged()
+                      }}
+                      onDeleteRecord={async () => {
+                        await deleteRecord(record.id)
                         await load()
                         onChanged()
                       }}
@@ -359,7 +591,7 @@ export function StarPanel({ starId, onClose, onChanged, onCompare, onOpenStar }:
               </label>
 
               {star && (
-                <button className="button button--danger star-panel__delete" onClick={() => void remove()}>
+                <button className="button button--danger star-panel__delete" onClick={() => setConfirmDeleteStar(true)}>
                   <Trash2 size={16} /> 刪除這件事
                 </button>
               )}
@@ -367,6 +599,15 @@ export function StarPanel({ starId, onClose, onChanged, onCompare, onOpenStar }:
           </>
         )}
       </aside>
+      <ConfirmDialog
+        open={confirmDeleteStar}
+        title="刪除事件"
+        message={star ? `確定要刪除「${star.topic}」與它的 ${star.recordCount} 筆紀錄嗎？` : ''}
+        confirmLabel="刪除"
+        danger
+        onConfirm={() => void remove()}
+        onCancel={() => setConfirmDeleteStar(false)}
+      />
     </div>
   )
 }

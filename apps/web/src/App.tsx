@@ -1,4 +1,4 @@
-import { BookOpen, CalendarClock, ChartNoAxesColumn, CloudOff, Columns3, Lightbulb, Settings } from 'lucide-react'
+import { BookOpen, CalendarClock, ChartNoAxesColumn, CloudOff, Columns3, Inbox, Lightbulb, Search, Settings } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   getAiConfig,
@@ -16,10 +16,15 @@ import type { EntryResult, Idea, Universe, UniverseSummary } from './api'
 import { ComparePanel } from './components/ComparePanel'
 import type { CompareSource } from './components/ComparePanel'
 import { Composer } from './components/Composer'
+import { DockPanel } from './components/DockPanel'
 import { GraphView } from './components/GraphView'
 import type { IdeaSeed, ImportSeed } from './components/Composer'
 import { IdeasPanel } from './components/IdeasPanel'
+import { formatIdeasForOrganize } from './ideaUtils'
+
+export { formatIdeasForOrganize }
 import { ReviewPanel } from './components/ReviewPanel'
+import { SearchPanel } from './components/SearchPanel'
 import { SettingsPanel } from './components/SettingsPanel'
 import { StarPanel } from './components/StarPanel'
 import { TimelinePanel } from './components/TimelinePanel'
@@ -27,10 +32,11 @@ import { UniverseCardPanel } from './components/UniverseCardPanel'
 import { UniverseEntryPanel } from './components/UniverseEntryPanel'
 import { UniversePanel } from './components/UniversePanel'
 import { saveInboxCache } from './inbox'
-import { RELAYED_MESSAGE, flushOutbox, queuedMessage, useOutbox } from './outbox'
+import { RELAYED_MESSAGE, flushOutbox, queuedMessage, sendIdea, useOutbox } from './outbox'
 import { readSharedText, stripShareParams } from './shareTarget'
 import { prefetchStar } from './starCache'
-import { MINE, readUniverseId, saveUniverseId, universeGraph } from './universe'
+import { MINE, readUniverseId, readUniverseMarks, saveUniverseId, saveUniverseMarks, universeGraph } from './universe'
+import type { UniverseMarks } from './universe'
 
 type ServerStatus = 'checking' | 'online' | 'offline'
 
@@ -40,7 +46,7 @@ const UNIVERSE_LEGEND = [
   { key: 'lit' as const, label: '使用方式' },
   { key: 'warn' as const, label: '反例' },
 ]
-type Toast = { id: number; message: string; error: boolean }
+type Toast = { id: number; message: string; error: boolean; action?: { label: string; onClick: () => void } }
 
 const STATUS_LABEL: Record<ServerStatus, string> = {
   checking: '連線中',
@@ -51,8 +57,10 @@ const STATUS_LABEL: Record<ServerStatus, string> = {
 export function App() {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [ideasOpen, setIdeasOpen] = useState(false)
+  const [dockOpen, setDockOpen] = useState(false)
   const [reviewOpen, setReviewOpen] = useState(false)
   const [timelineOpen, setTimelineOpen] = useState(false)
+  const [searchOpen, setSearchOpen] = useState(false)
   const [aiEnabled, setAiEnabled] = useState(false)
   const [seed, setSeed] = useState<IdeaSeed | null>(null)
   const [importSeed, setImportSeed] = useState<ImportSeed | null>(null)
@@ -60,6 +68,7 @@ export function App() {
   const [status, setStatus] = useState<ServerStatus>('checking')
   const [refreshKey, setRefreshKey] = useState(0)
   const [starId, setStarId] = useState<string | null>(null)
+  const [starRecordId, setStarRecordId] = useState<string | null>(null)
   // 正在並排對比相似事件的那件事
   const [compare, setCompare] = useState<CompareSource | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
@@ -70,8 +79,11 @@ export function App() {
   const [universe, setUniverse] = useState<Universe | null>(null)
   const [universeError, setUniverseError] = useState('')
   const [entryId, setEntryId] = useState<string | null>(null)
+  const [entryHistory, setEntryHistory] = useState<string[]>([])
   const [cardId, setCardId] = useState<string | null>(null)
   const [indexOpen, setIndexOpen] = useState(false)
+  const [indexTopicId, setIndexTopicId] = useState<string | null>(null)
+  const [universeMarks, setUniverseMarks] = useState<UniverseMarks>({ read: [], bookmarked: [] })
   const inUniverse = universeId !== MINE
 
   // 啟動時、回到前景、網路恢復時，以及每 60 秒檢查一次後端
@@ -142,7 +154,13 @@ export function App() {
   useEffect(() => {
     setUniverse(null)
     setUniverseError('')
-    if (universeId === MINE) return
+    setEntryHistory([])
+    setIndexTopicId(null)
+    if (universeId === MINE) {
+      setUniverseMarks({ read: [], bookmarked: [] })
+      return
+    }
+    setUniverseMarks(readUniverseMarks(universeId))
     let ignore = false
     getUniverse(universeId)
       .then((data) => !ignore && setUniverse(data))
@@ -161,32 +179,88 @@ export function App() {
     setCardId(null)
     setIndexOpen(false)
     setTimelineOpen(false)
+    setSearchOpen(false)
     setIdeasOpen(false)
+    setDockOpen(false)
     setSettingsOpen(false)
     setReviewOpen(false)
     setCompare(null)
     setStarId(null)
   }
-  const openEntry = useCallback((id: string) => {
+  const openEntry = useCallback((id: string, pushHistory = false) => {
     setIndexOpen(false)
     setSettingsOpen(false)
     setCardId(null)
-    setEntryId(id)
+    setEntryId((prev) => {
+      if (pushHistory && prev && prev !== id) setEntryHistory((hist) => [...hist.slice(-19), prev])
+      else if (!pushHistory) setEntryHistory([])
+      return id
+    })
   }, [])
-  const closeEntry = useCallback(() => setEntryId(null), [])
+  const backEntry = useCallback(() => {
+    setCardId(null)
+    setEntryHistory((hist) => {
+      if (hist.length === 0) return hist
+      const prev = hist[hist.length - 1]
+      setEntryId(prev)
+      return hist.slice(0, -1)
+    })
+  }, [])
+  const closeEntry = useCallback(() => {
+    setEntryId(null)
+    setEntryHistory([])
+  }, [])
   const closeCard = useCallback(() => setCardId(null), [])
-  const closeIndex = useCallback(() => setIndexOpen(false), [])
+  const closeIndex = useCallback(() => {
+    setIndexOpen(false)
+    setIndexTopicId(null)
+  }, [])
+  const openUniverseTopic = useCallback((topicId: string) => {
+    setEntryId(null)
+    setCardId(null)
+    setIndexTopicId(topicId)
+    setIndexOpen(true)
+  }, [])
+  const markUniverseRead = useCallback(
+    (id: string) => {
+      if (universeId === MINE) return
+      setUniverseMarks((cur) => {
+        if (cur.read.includes(id)) return cur
+        const next = { ...cur, read: [...cur.read, id] }
+        saveUniverseMarks(universeId, next)
+        return next
+      })
+    },
+    [universeId],
+  )
+  const toggleUniverseBookmark = useCallback(
+    (id: string) => {
+      if (universeId === MINE) return
+      setUniverseMarks((cur) => {
+        const exists = cur.bookmarked.includes(id)
+        const next = {
+          ...cur,
+          bookmarked: exists ? cur.bookmarked.filter((item) => item !== id) : [...cur.bookmarked, id],
+        }
+        saveUniverseMarks(universeId, next)
+        return next
+      })
+    },
+    [universeId],
+  )
 
-  // 每次打開收件匣都重抓一次，常駐的 PWA 才不會看到舊資料
+  // 每次打開收件匣或停駐站都重抓一次，常駐的 PWA 才不會看到舊資料
   useEffect(() => {
-    if (ideasOpen) void reloadIdeas()
-  }, [ideasOpen, reloadIdeas])
+    if (ideasOpen || dockOpen) void reloadIdeas()
+  }, [ideasOpen, dockOpen, reloadIdeas])
 
-  // PWA 捷徑 /?panel=ideas：開啟收件匣後把參數從網址拿掉
+  // PWA 捷徑 /?panel=ideas 或 /?panel=dock：開啟對應面板後把參數從網址拿掉
   useEffect(() => {
     const url = new URL(window.location.href)
-    if (url.searchParams.get('panel') !== 'ideas') return
-    setIdeasOpen(true)
+    const panel = url.searchParams.get('panel')
+    if (panel !== 'ideas' && panel !== 'dock') return
+    if (panel === 'dock') setDockOpen(true)
+    else setIdeasOpen(true)
     url.searchParams.delete('panel')
     window.history.replaceState(null, '', url.pathname + url.search + url.hash)
   }, [])
@@ -201,34 +275,71 @@ export function App() {
     window.history.replaceState(null, '', url.pathname + stripShareParams(url.search) + url.hash)
   }, [])
 
-  const openPanel = (panel: 'ideas' | 'settings' | 'review' | 'timeline') => {
+  const openPanel = (panel: 'ideas' | 'dock' | 'settings' | 'review' | 'timeline' | 'search') => {
     setTimelineOpen(panel === 'timeline')
+    setSearchOpen(panel === 'search')
     setIdeasOpen(panel === 'ideas')
+    setDockOpen(panel === 'dock')
     setSettingsOpen(panel === 'settings')
     setReviewOpen(panel === 'review')
     setStarId(null)
+    setStarRecordId(null)
     setEntryId(null)
     setIndexOpen(false)
   }
   // 只用到 setState，所以參照固定：關聯圖（memo）不會因為開關面板而重繪
-  const openStar = useCallback((id: string) => {
+  const openStar = useCallback((id: string, recordId?: string, keepCompare = false) => {
     prefetchStar(id) // 面板一掛上就接手，不必等面板繪出來才開始抓
     setTimelineOpen(false)
+    setSearchOpen(false)
     setIdeasOpen(false)
+    setDockOpen(false)
     setSettingsOpen(false)
     setReviewOpen(false)
-    setCompare(null)
+    if (!keepCompare) setCompare(null)
     setStarId(id)
+    setStarRecordId(recordId ?? null)
   }, [])
+  const openStarFromCompare = useCallback((id: string, recordId?: string) => openStar(id, recordId, true), [openStar])
   const closeReview = useCallback(() => setReviewOpen(false), [])
   const closeTimeline = useCallback(() => setTimelineOpen(false), [])
+  const closeSearch = useCallback(() => setSearchOpen(false), [])
 
   const closeIdeas = useCallback(() => setIdeasOpen(false), [])
+  const closeDock = useCallback(() => setDockOpen(false), [])
 
-  const notify = useCallback((message: string, error = false) => {
+  const organizeFromIdeas = useCallback((items: Idea[]) => {
+    setSeed({ key: Date.now(), ids: items.map((idea) => idea.id), text: formatIdeasForOrganize(items) })
+    setIdeasOpen(false)
+    setDockOpen(false)
+    setSettingsOpen(false)
+    setStarId(null)
+  }, [])
+
+  // 全域搜尋快捷鍵：Ctrl/Cmd+K 或在非輸入狀態按 /
+  useEffect(() => {
+    if (inUniverse) return
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target
+      const isTyping =
+        target instanceof HTMLElement &&
+        (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName))
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        openPanel('search')
+      } else if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key === '/' && !isTyping && !document.querySelector('.overlay')) {
+        e.preventDefault()
+        openPanel('search')
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [inUniverse])
+
+  const notify = useCallback((message: string, error = false, action?: Toast['action']) => {
     window.clearTimeout(toastTimer.current)
-    setToast({ id: Date.now(), message, error })
-    toastTimer.current = window.setTimeout(() => setToast(null), 3000)
+    setToast({ id: Date.now(), message, error, action })
+    toastTimer.current = window.setTimeout(() => setToast(null), action ? 5000 : 3000)
   }, [])
 
   // 一則或同一主題的多則想法整理成一筆紀錄後，全部標為完成
@@ -293,13 +404,28 @@ export function App() {
     return () => window.clearInterval(timer)
   }, [hasQueue, flush])
 
-  const onSaved = ({ star, isNewStar, duplicate }: EntryResult) => {
-    notify(isNewStar ? `已記下新的事件「${star.topic}」` : `已記到「${star.topic}」`)
+  const onSaved = ({ star, record, isNewStar, duplicate }: EntryResult) => {
+    notify(
+      isNewStar ? `已記下新的事件「${star.topic}」` : `已記到「${star.topic}」`,
+      false,
+      {
+        label: '查看',
+        onClick: () => {
+          setToast(null)
+          openStar(star.id, record.id)
+        },
+      },
+    )
     refreshStars()
     // 請 AI 標上概念，讓這件事在關聯圖上和相似的事連起來；失敗一律安靜，之後可以手動加
     if (aiEnabled && !duplicate) {
       suggestConceptsWithAi(star.id)
-        .then(refreshStars)
+        .then((concepts) => {
+          refreshStars()
+          if (concepts.length > 0) {
+            notify(`已為「${star.topic}」標記概念：${concepts.map((c) => c.name).join('、')}`)
+          }
+        })
         .catch(() => {})
     }
     // 這次連得上，順便把先前暫存的資料送出
@@ -314,9 +440,21 @@ export function App() {
     notify(message)
   }
 
-  const closeStar = useCallback(() => setStarId(null), [])
+  const closeStar = useCallback(() => {
+    setStarId(null)
+    setStarRecordId(null)
+  }, [])
   const closeCompare = useCallback(() => setCompare(null), [])
-  const compareStar = useCallback((id: string) => setCompare({ starId: id }), [])
+  const compareStar = useCallback((id: string) => {
+    setStarId(null)
+    setStarRecordId(null)
+    setCompare({ starId: id })
+  }, [])
+  const compareHistory = useCallback((id: string) => {
+    setStarId(null)
+    setStarRecordId(null)
+    setCompare({ historyStarId: id })
+  }, [])
   const compareConcept = useCallback((id: string) => setCompare({ conceptId: id }), [])
 
   const openIdeaCount = ideas.filter((idea) => idea.doneAt === null).length
@@ -327,7 +465,16 @@ export function App() {
         <GraphView key={MINE} refreshKey={refreshKey} selectedStarId={starId} onOpenStar={openStar} onCompareConcept={compareConcept} />
       )}
       {inUniverse && universeData && (
-        <GraphView key={universeId} refreshKey={0} selectedStarId={entryId} onOpenStar={openEntry} data={universeData} legend={UNIVERSE_LEGEND} spread={1.6} />
+        <GraphView
+          key={universeId}
+          refreshKey={0}
+          selectedStarId={entryId}
+          onOpenStar={openEntry}
+          onOpenTopic={openUniverseTopic}
+          data={universeData}
+          legend={UNIVERSE_LEGEND}
+          spread={1.6}
+        />
       )}
       {inUniverse && !universeData && <p className="graph__empty">{universeError || '載入宇宙中…'}</p>}
 
@@ -346,57 +493,95 @@ export function App() {
           </select>
         )}
         {showingCache && <span className="topbar__offline">離線（唯讀）</span>}
-        {hasQueue && (
-          <span className="topbar__outbox">
-            <button
-              className="icon-button"
-              aria-label={queueLabel}
-              title={queueLabel}
-              onClick={() => void flush(true)}
-            >
-              <CloudOff size={20} />
-            </button>
-            <span className="badge">{queue.length > 99 ? '99+' : queue.length}</span>
-          </span>
-        )}
-        {inUniverse && (
-          <button className="icon-button" aria-label="目錄" title="目錄" disabled={!universe} onClick={() => setIndexOpen(true)}>
-            <BookOpen size={20} />
-          </button>
-        )}
-        {!inUniverse && (
-          <>
-            <span className="topbar__ideas">
-              <button className="icon-button" aria-label="想法收件匣" onClick={() => openPanel('ideas')}>
-                <Lightbulb size={20} />
+        <div className="topbar__actions">
+          {hasQueue && (
+            <span className="topbar__outbox">
+              <button
+                className="icon-button"
+                aria-label={queueLabel}
+                title={queueLabel}
+                onClick={() => void flush(true)}
+              >
+                <CloudOff size={20} />
               </button>
-              {openIdeaCount > 0 && <span className="badge">{openIdeaCount > 99 ? '99+' : openIdeaCount}</span>}
+              <span className="badge">{queue.length > 99 ? '99+' : queue.length}</span>
             </span>
-            <button className="icon-button" aria-label="時間線" onClick={() => openPanel('timeline')}>
-              <CalendarClock size={20} />
+          )}
+          {inUniverse && (
+            <button className="icon-button" aria-label="目錄" title="目錄" disabled={!universe} onClick={() => setIndexOpen(true)}>
+              <BookOpen size={20} />
             </button>
-            <button className="icon-button" aria-label="思維決策比較" title="思維決策比較" onClick={() => setCompare({})}>
-              <Columns3 size={20} />
-            </button>
-            <button className="icon-button" aria-label="回顧" onClick={() => openPanel('review')}>
-              <ChartNoAxesColumn size={20} />
-            </button>
-          </>
-        )}
-        <button className="icon-button" aria-label="設定" onClick={() => openPanel('settings')}>
-          <Settings size={20} />
-        </button>
+          )}
+          {!inUniverse && (
+            <>
+              <button className="icon-button" aria-label="搜尋事件與判斷" title="搜尋（/ 或 Ctrl+K）" onClick={() => openPanel('search')}>
+                <Search size={20} />
+              </button>
+              <span className="topbar__ideas">
+                <button className="icon-button" aria-label="想法收件匣" onClick={() => openPanel('ideas')}>
+                  <Lightbulb size={20} />
+                </button>
+                {openIdeaCount > 0 && <span className="badge">{openIdeaCount > 99 ? '99+' : openIdeaCount}</span>}
+              </span>
+              <button className="icon-button" aria-label="資訊停駐站" title="資訊停駐站" onClick={() => openPanel('dock')}>
+                <Inbox size={20} />
+              </button>
+              <button className="icon-button" aria-label="時間線" onClick={() => openPanel('timeline')}>
+                <CalendarClock size={20} />
+              </button>
+              <button className="icon-button" aria-label="思維決策比較" title="思維決策比較" onClick={() => setCompare({})}>
+                <Columns3 size={20} />
+              </button>
+              <button className="icon-button" aria-label="回顧" onClick={() => openPanel('review')}>
+                <ChartNoAxesColumn size={20} />
+              </button>
+            </>
+          )}
+          <button className="icon-button" aria-label="設定" onClick={() => openPanel('settings')}>
+            <Settings size={20} />
+          </button>
+        </div>
       </header>
 
       {toast && (
         <div key={toast.id} className={toast.error ? 'toast toast--error' : 'toast'} role="status">
-          {toast.message}
+          <span>{toast.message}</span>
+          {toast.action && (
+            <button type="button" className="toast__action" onClick={toast.action.onClick}>
+              {toast.action.label}
+            </button>
+          )}
         </div>
       )}
 
-      {universe && indexOpen && <UniversePanel universe={universe} onClose={closeIndex} onOpenEntry={openEntry} />}
+      {universe && indexOpen && (
+        <UniversePanel
+          universe={universe}
+          initialTopicId={indexTopicId}
+          marks={universeMarks}
+          onToggleBookmark={toggleUniverseBookmark}
+          onClose={closeIndex}
+          onOpenEntry={openEntry}
+        />
+      )}
       {universe && entryId && (
-        <UniverseEntryPanel universe={universe} entryId={entryId} onClose={closeEntry} onOpenEntry={openEntry} onOpenCard={setCardId} />
+        <UniverseEntryPanel
+          universe={universe}
+          entryId={entryId}
+          canGoBack={entryHistory.length > 0}
+          isBookmarked={universeMarks.bookmarked.includes(entryId)}
+          onBack={backEntry}
+          onToggleBookmark={toggleUniverseBookmark}
+          onMarkRead={markUniverseRead}
+          onSaveIdea={async (text) => {
+            const result = await sendIdea(text)
+            notify(result === 'queued' ? queuedMessage() : '已存到我的靈感')
+            if (result !== 'queued') void reloadIdeas()
+          }}
+          onClose={closeEntry}
+          onOpenEntry={openEntry}
+          onOpenCard={setCardId}
+        />
       )}
       {universe && cardId && (
         <UniverseCardPanel
@@ -427,16 +612,23 @@ export function App() {
       <IdeasPanel
         open={ideasOpen}
         onClose={closeIdeas}
+        onOpenDock={() => openPanel('dock')}
         ideas={ideas}
         onIdeasChanged={reloadIdeas}
         aiEnabled={aiEnabled}
-        onOrganize={(items) => {
-          setSeed({ key: Date.now(), ids: items.map((idea) => idea.id), text: items.map((idea) => idea.text).join('\n') })
-          setIdeasOpen(false)
-          setSettingsOpen(false)
-          setStarId(null)
-        }}
+        onOrganize={organizeFromIdeas}
       />
+
+      <DockPanel
+        open={dockOpen}
+        onClose={closeDock}
+        ideas={ideas}
+        onIdeasChanged={reloadIdeas}
+        aiEnabled={aiEnabled}
+        onOrganize={organizeFromIdeas}
+      />
+
+      <SearchPanel open={searchOpen} onClose={closeSearch} onOpenStar={openStar} refreshKey={refreshKey} />
 
       <TimelinePanel open={timelineOpen} onClose={closeTimeline} onOpenStar={openStar} refreshKey={refreshKey} />
 
@@ -450,27 +642,29 @@ export function App() {
         onDataReplaced={onDataReplaced}
       />
 
-      {starId && (
-        <StarPanel
-          key={starId}
-          starId={starId}
-          onClose={closeStar}
-          onChanged={refreshStars}
-          onCompare={compareStar}
-          onOpenStar={openStar}
-        />
-      )}
-
       {compare && (
         <ComparePanel
           source={compare}
           onClose={closeCompare}
-          onOpenStar={openStar}
+          onOpenStar={openStarFromCompare}
           aiEnabled={aiEnabled}
           onIdeaSaved={() => {
             notify('靈感已存下')
             void reloadIdeas()
           }}
+        />
+      )}
+
+      {starId && (
+        <StarPanel
+          key={starId}
+          starId={starId}
+          initialRecordId={starRecordId}
+          onClose={closeStar}
+          onChanged={refreshStars}
+          onCompare={compareStar}
+          onCompareHistory={compareHistory}
+          onOpenStar={openStar}
         />
       )}
     </div>

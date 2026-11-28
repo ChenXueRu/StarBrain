@@ -17,6 +17,8 @@ type Props = {
   onOpenStar: (id: string) => void
   // 選了概念之後，可以直接比較它底下的事件（匯入的宇宙沒有）
   onCompareConcept?: (id: string) => void
+  // 匯入的宇宙：選了主題之後，可直接打開該主題的條目清單閱讀
+  onOpenTopic?: (id: string) => void
   // 匯入的唯讀宇宙：直接畫這份資料，不向伺服器抓我的事件
   data?: Graph
   legend?: { key: '' | 'lit' | 'warn'; label: string }[]
@@ -86,6 +88,7 @@ export const GraphView = memo(function GraphView({
   selectedStarId,
   onOpenStar,
   onCompareConcept,
+  onOpenTopic,
   data,
   legend = MY_LEGEND,
   spread = 1,
@@ -95,6 +98,7 @@ export const GraphView = memo(function GraphView({
   const [conceptId, setConceptId] = useState<string | null>(null)
   const [mode, setMode] = useState<Mode>(readMode)
   const [topicsOpen, setTopicsOpen] = useState(false)
+  const [hovered, setHovered] = useState<{ id: string; x: number; y: number } | null>(null)
   const svgRef = useRef<SVGSVGElement>(null)
   const canvasRef = useRef<HTMLCanvasElement>(null)
   const view = useRef<View>({ k: 1, x: 0, y: 0 })
@@ -245,14 +249,21 @@ export const GraphView = memo(function GraphView({
       el.setAttribute('y2', to[1].toFixed(1))
       el.style.opacity = t === 0 ? '' : Math.min(from[2], to[2]).toFixed(2)
     }
+    const maxGalaxyR = Math.max(width, height) * 0.42
     for (const { el, id } of parts.current.galaxies) {
       const at = screen.get(id)
       const scale = unit.get(id)
       if (!at || !scale) continue
       const r = lerp((layout.galaxy.flat.get(id) ?? 0) * scale[0], (layout.galaxy.deep.get(id) ?? 0) * scale[1], t)
+      const clampedR = Math.min(Math.max(r * 1.2 + 16, 24), maxGalaxyR)
+      if (at[0] + clampedR < 0 || at[0] - clampedR > width || at[1] + clampedR < 0 || at[1] - clampedR > height) {
+        el.style.display = 'none'
+        continue
+      }
+      el.style.display = ''
       el.setAttribute('cx', at[0].toFixed(1))
       el.setAttribute('cy', at[1].toFixed(1))
-      el.setAttribute('r', Math.max(r * 1.2 + 16, 24).toFixed(1))
+      el.setAttribute('r', clampedR.toFixed(1))
       el.style.opacity = t === 0 ? '' : at[2].toFixed(2)
     }
     // 全覽時只看概念，事件的名稱先收起來；比全覽放大一些才顯示；放不下的名稱也收起來
@@ -462,6 +473,7 @@ export const GraphView = memo(function GraphView({
     if (!svg) return
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
+      setHovered(null)
       const rect = svg.getBoundingClientRect()
       zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - rect.left, e.clientY - rect.top)
     }
@@ -520,6 +532,7 @@ export const GraphView = memo(function GraphView({
   }, [topics, conceptId, topicsOpen, goTopic, goHome, zoomCenter])
 
   const onPointerDown = (e: ReactPointerEvent<SVGSVGElement>) => {
+    setHovered(null)
     pointers.current.set(e.pointerId, { x: e.clientX, y: e.clientY })
     flight.current = null
     if (pointers.current.size === 1) moved.current = false
@@ -611,6 +624,10 @@ export const GraphView = memo(function GraphView({
 
   const empty = graph !== null && graph.stars.length === 0
   const picked = graph?.concepts.find((concept) => concept.id === conceptId)
+  const hoveredStar = hovered ? graph?.stars.find((s) => s.id === hovered.id) ?? null : null
+  const hoveredConcepts = hoveredStar
+    ? hoveredStar.conceptIds.map((id) => graph?.concepts.find((c) => c.id === id)?.name).filter(Boolean)
+    : []
 
   return (
     <main className={`graph${data ? ' graph--universe' : ''}${layout.clustered ? ' graph--clustered' : ''}`}>
@@ -631,8 +648,8 @@ export const GraphView = memo(function GraphView({
       >
         <defs>
           <radialGradient id="sb-nebula">
-            <stop offset="0" stopColor="#5eead4" stopOpacity="0.5" />
-            <stop offset="0.5" stopColor="#38a3c9" stopOpacity="0.2" />
+            <stop offset="0" stopColor="#5eead4" stopOpacity="0.34" />
+            <stop offset="0.5" stopColor="#38a3c9" stopOpacity="0.13" />
             <stop offset="1" stopColor="#38a3c9" stopOpacity="0" />
           </radialGradient>
           <radialGradient id="sb-galaxy">
@@ -699,8 +716,8 @@ export const GraphView = memo(function GraphView({
               }}
             >
               <g>
-                {/* 星雲：底下的事件越多，暈開得越大 */}
-                <circle className="graph__nebula" r={38 + Math.min(concept.starCount, 8) * 6} fill="url(#sb-nebula)" />
+                {/* 星雲：底下的事件越多，暈開得越大（上限 48 避免手機光柵破圖） */}
+                <circle className="graph__nebula" r={24 + Math.min(concept.starCount, 6) * 4} fill="url(#sb-nebula)" />
                 <rect x={-width / 2} y={-13} width={width} height={26} rx={13} />
                 <text textAnchor="middle" dominantBaseline="central">
                   {name}
@@ -725,9 +742,15 @@ export const GraphView = memo(function GraphView({
               data-r={radius}
               className={`graph__node graph__star${lit ? ' graph__star--lit' : ''}${warn}${star.id === selectedStarId ? ' is-selected' : ''}${mark(star.id)}`}
               onPointerDown={() => !data && prefetchStar(star.id)}
+              onPointerEnter={(e) => {
+                if (e.pointerType !== 'mouse') return
+                setHovered({ id: star.id, x: e.clientX, y: e.clientY })
+              }}
+              onPointerLeave={() => setHovered((cur) => (cur?.id === star.id ? null : cur))}
               onClick={(e) => {
                 e.stopPropagation()
                 clicked(() => {
+                  setHovered(null)
                   setConceptId(null)
                   onOpenStar(star.id)
                 })()
@@ -752,6 +775,24 @@ export const GraphView = memo(function GraphView({
 
       {graph === null && failed && <p className="graph__empty">無法載入關聯圖</p>}
       {empty && <p className="graph__empty">還沒有事件。在下方切到「事件」，記下第一件事</p>}
+      {hovered && hoveredStar && (
+        <div
+          className="graph__hover"
+          style={{
+            left: `${Math.min(hovered.x + 14, Math.max(12, window.innerWidth - 260))}px`,
+            top: `${Math.min(hovered.y + 14, Math.max(12, window.innerHeight - 130))}px`,
+          }}
+          role="tooltip"
+        >
+          <p className="graph__hover-title">{hoveredStar.topic}</p>
+          <p className="graph__hover-meta">
+            {!data && `${hoveredStar.recordCount} 次紀錄`}
+            {!data && hoveredStar.successCount > 0 && ' · 有成功產出'}
+            {!data && hoveredStar.fastFailureCount > 0 && ' · 快思考失敗過'}
+          </p>
+          {hoveredConcepts.length > 0 && <p className="graph__hover-concepts">{hoveredConcepts.join(' · ')}</p>}
+        </div>
+      )}
       {graph !== null && !empty && (
         <>
           <ul className="graph__legend" aria-label="圖例">
@@ -764,6 +805,11 @@ export const GraphView = memo(function GraphView({
           {picked && picked.starCount >= 2 && onCompareConcept && (
             <button type="button" className="chip graph__compare" onClick={() => onCompareConcept(picked.id)}>
               比較「{picked.name}」的 {picked.starCount} 件事
+            </button>
+          )}
+          {picked && onOpenTopic && (
+            <button type="button" className="chip graph__compare" onClick={() => onOpenTopic(picked.id)}>
+              閱讀「{picked.name}」（{picked.starCount} 條）
             </button>
           )}
           <div className="graph__tools">

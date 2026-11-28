@@ -1,0 +1,56 @@
+{
+  "manifest_version": 3,
+  "name": "StarBrain 資訊停駐站",
+  "version": "0.1.0",
+  "description": "將網頁反白的文字連同來源與想法，快速加入 StarBrain 資訊停駐站。",
+  "permissions": [
+    "contextMenus",
+    "storage",
+    "activeTab",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://127.0.0.1/*",
+    "http://localhost/*"
+  ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "加入 StarBrain 資訊停駐站",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "48": "icons/icon-48.png",
+      "128": "icons/icon-128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/icon-16.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "commands": {
+    "clip-selection": {
+      "suggested_key": {
+        "default": "Alt+Shift+S"
+      },
+      "description": "將反白文字加入 StarBrain 資訊停駐站"
+    }
+  }
+}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { Universe } from './api'
-import { blocks, clock, tokenize, universeGraph } from './universe'
+import { blocks, clock, compactEntryBody, extractHowToUse, tokenize, universeGraph } from './universe'
 
 const entry = (id: string, kind: 'HP' | 'HE' | 'U', version: string, related: string[] = [], cardIds: string[] = []) => ({
   id,
@@ -83,4 +83,28 @@ test('內文分段：清單、表格', () => {
 test('時間碼', () => {
   assert.equal(clock(148.37), '2:28')
   assert.equal(clock(3725), '1:02:05')
+})
+
+test('速讀模式：濾掉出處與表格，保留核心推理；並可萃取補充的「怎麼用」', () => {
+  const body = [
+    '- **一句話**：先看純度。',
+    '- **推論步驟**：拆 BOM → 看營收占比。',
+    '- **出處**：EP619 22:31【機】。',
+    '',
+    '| 日期 | 集數 | 他怎麼說 |',
+    '|---|---|---|',
+    '| 2025-01-01 | EP500 | 範例 |',
+    '',
+    '**怎麼用**：',
+    '1. 先看純度。',
+    '2. 再看規模。',
+  ].join('\n')
+  const compact = compactEntryBody(body)
+  assert.ok(compact.includes('先看純度'))
+  assert.ok(compact.includes('拆 BOM'))
+  assert.ok(!compact.includes('EP619'))
+  assert.ok(!compact.includes('| 日期 |'))
+  const how = extractHowToUse(body)
+  assert.equal(how, '1. 先看純度。\n2. 再看規模。')
+  assert.equal(extractHowToUse('沒有這一段'), null)
 })

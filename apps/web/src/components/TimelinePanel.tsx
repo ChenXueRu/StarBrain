@@ -8,7 +8,7 @@ import type { TimelineRange } from '../starUtils'
 type Props = {
   open: boolean
   onClose: () => void
-  onOpenStar: (id: string) => void
+  onOpenStar: (id: string, recordId?: string) => void
   // 紀錄有變動時加一，面板開著也會重新載入
   refreshKey: number
 }
@@ -111,9 +111,9 @@ export function TimelinePanel({ open, onClose, onOpenStar, refreshKey }: Props) 
     else days.push({ key, date, items: [record] })
   }
 
-  const openStar = (id: string) => {
+  const openStar = (id: string, recordId?: string) => {
     onClose()
-    onOpenStar(id)
+    onOpenStar(id, recordId)
   }
 
   return (
@@ -219,7 +219,7 @@ export function TimelinePanel({ open, onClose, onOpenStar, refreshKey }: Props) 
                         const kind = classifyRecord(record)
                         return (
                           <li key={record.id}>
-                            <button type="button" className="timeline__item" onClick={() => openStar(record.starId)}>
+                            <button type="button" className="timeline__item" onClick={() => openStar(record.starId, record.id)}>
                               <span className={`timeline__dot timeline__dot--${kind}`} aria-hidden="true" />
                               <span className="timeline__body">
                                 <span className="timeline__meta">

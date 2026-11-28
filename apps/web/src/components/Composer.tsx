@@ -2,7 +2,7 @@ import { CalendarDays, ChevronDown, ChevronUp, ClipboardPaste, LoaderCircle, X }
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { askUniverse, findSimilar, getFollowUp, getStar, importChat, isNetworkError, parseWithAi } from '../api'
-import type { AiDraft, AiFollowUp, EntryInput, EntryResult, FollowUpField, Mode, Outcome, Star } from '../api'
+import type { AiDraft, AiFollowUp, EntryInput, EntryResult, FollowUpField, Mode, Outcome, Star, StarRecord } from '../api'
 import { aiErrorMessage } from '../aiUtils'
 import { ASK_DRAFT_KEY, COMPOSER_DRAFT_KEY, IDEA_DRAFT_KEY, IMPORT_DRAFT_KEY, readDraft, writeDraft } from '../drafts'
 import { ChatInput } from './ChatInput'
@@ -11,7 +11,7 @@ import { sendEntry, sendIdea } from '../outbox'
 import { IMPORT_MAX, isOnlyLink } from '../shareTarget'
 import { useSpeech } from '../speech'
 import { OUTCOME_LABEL, STEPS } from '../flow'
-import { classifyRecord, nextBlankField } from '../starUtils'
+import { classifyRecord, formatDateTime, nextBlankField } from '../starUtils'
 
 
 // 完整表單的欄位：起因以外的步驟（起因就是輸入框那一段）
@@ -134,6 +134,7 @@ export function Composer({
   const [formOpen, setFormOpen] = useState(false)
   const [outcome, setOutcome] = useState<Outcome>('unknown')
   const [picked, setPicked] = useState<Star | null>(null)
+  const [pickedLastRecord, setPickedLastRecord] = useState<StarRecord | null>(null)
   const [suggestions, setSuggestions] = useState<Star[]>([])
   const [topic, setTopic] = useState('')
   const [fields, setFields] = useState<FieldValues>(EMPTY_FIELDS)
@@ -256,9 +257,24 @@ export function Composer({
     if (el) el.scrollTop = el.scrollHeight
   }, [messages, parsing, followBusy, formOpen, view])
 
-  // 找相似星體的文字：完整表單看問題欄，沒有 AI 時看輸入框；其餘情況不找
-  const suggestText = view !== 'record' ? '' : formOpen ? problem : !aiEnabled && !draftActive ? input : ''
-  const showSuggest = view === 'record' && !importOpen && (formOpen || (!aiEnabled && !draftActive))
+  // 找相似星體的文字：無論是否啟用 AI，只要還在輸入階段（草稿前或展開表單）都即時提示「以前遇過？」
+  const suggestText = view !== 'record' || importOpen ? '' : formOpen ? problem : !draftActive ? input : ''
+  const showSuggest = view === 'record' && !importOpen && (formOpen || !draftActive)
+
+  // 選到既有星體時，抓出它最新一筆紀錄當「上次的判斷」參考
+  useEffect(() => {
+    if (!picked) {
+      setPickedLastRecord(null)
+      return
+    }
+    let ignore = false
+    getStar(picked.id)
+      .then((detail) => !ignore && setPickedLastRecord(detail.records[detail.records.length - 1] ?? null))
+      .catch(() => !ignore && setPickedLastRecord(null))
+    return () => {
+      ignore = true
+    }
+  }, [picked])
 
   // 輸入問題時，延遲 300ms 再找相似的星體
   useEffect(() => {
@@ -308,6 +324,7 @@ export function Composer({
     setOutcome('unknown')
     setOccurredAt('')
     setPicked(null)
+    setPickedLastRecord(null)
     setSuggestions([])
     setFormOpen(false)
     setDraftActive(false)
@@ -328,9 +345,10 @@ export function Composer({
     skip: FollowUpField[],
     problemText: string,
     aiAnswerText = aiAnswer,
+    opts: { focus?: FollowUpField; avoidQuestion?: string } = {},
   ) => {
     const nodes = { ...values, mindsetFrameworks: frameworksNow }
-    if (nextBlankField(nodes, skip) === null) {
+    if (!opts.focus && nextBlankField(nodes, skip) === null) {
       addMessage({ type: 'note', text: '沒有更多要問的了，可以存檔了。' })
       return
     }
@@ -344,6 +362,8 @@ export function Composer({
         nodes,
         skip,
         ...(aiView && { aiAnswer: aiView }),
+        ...(opts.focus && { focus: opts.focus }),
+        ...(opts.avoidQuestion && { avoidQuestion: opts.avoidQuestion }),
       })
       if (id !== convoRef.current) return
       if (followUp) addMessage({ type: 'question', followUp, open: true })
@@ -512,6 +532,21 @@ export function Composer({
     void advance(fields, pickedFrameworks, next, problem)
   }
 
+  const retryQuestion = () => {
+    if (!openQuestion || followBusy) return
+    const { field, question: prevQ } = openQuestion.followUp
+    closeQuestion(openQuestion.id)
+    void advance(fields, pickedFrameworks, skipped, problem, aiAnswer, { focus: field, avoidQuestion: prevQ })
+  }
+
+  const askField = (field: FollowUpField) => {
+    if (followBusy) return
+    if (openQuestion) closeQuestion(openQuestion.id)
+    const nextSkip = skipped.filter((item) => item !== field)
+    setSkipped(nextSkip)
+    void advance(fields, pickedFrameworks, nextSkip, problem, aiAnswer, { focus: field })
+  }
+
   const openForm = () => {
     // 還沒有草稿時，把輸入框的文字帶進問題欄
     if (!draftActive) {
@@ -666,9 +701,11 @@ export function Composer({
           key={m.id}
           record={{ ...fields, problem, mindsetFrameworks: pickedFrameworks }}
           outcome={outcome}
+          onOutcomeChange={setOutcome}
           kind={currentKind}
           topic={topic.trim() || problem.trim()}
           existingTopic={picked ? picked.topic : null}
+          lastRecord={pickedLastRecord}
           onNewStar={() => setPicked(null)}
           aiAnswer={aiAnswer}
         >
@@ -676,20 +713,43 @@ export function Composer({
         </DraftBubble>
       )
     }
+    const stepLabel = FIELDS.find((item) => item.key === m.followUp.field)?.label ?? m.followUp.field
+    const otherBlanks = FIELDS.filter((item) => {
+      if (item.key === m.followUp.field) return false
+      return item.key === 'mindset'
+        ? fields.mindset.trim() === '' && pickedFrameworks.length === 0
+        : fields[item.key].trim() === ''
+    })
     return (
       <div key={m.id} className="bubble bubble--ai">
+        <span className="bubble__tag">補充「{stepLabel}」</span>
         <p className="bubble__question">{m.followUp.question}</p>
         {m.open && (
-          <div className="followup__actions">
-            {m.followUp.options.map((option) => (
-              <button key={option} type="button" className="button followup__button" disabled={followBusy} onClick={() => answer(option)}>
-                {option}
+          <>
+            <div className="followup__actions">
+              {m.followUp.options.map((option) => (
+                <button key={option} type="button" className="button followup__button" disabled={followBusy} onClick={() => answer(option)}>
+                  {option}
+                </button>
+              ))}
+              <button type="button" className="button followup__button followup__button--plain" disabled={followBusy} onClick={retryQuestion}>
+                換個問法
               </button>
-            ))}
-            <button type="button" className="button followup__button followup__button--plain" disabled={followBusy} onClick={skipQuestion}>
-              跳過
-            </button>
-          </div>
+              <button type="button" className="button followup__button followup__button--plain" disabled={followBusy} onClick={skipQuestion}>
+                跳過
+              </button>
+            </div>
+            {otherBlanks.length > 0 && (
+              <div className="followup__jump">
+                <span>改問：</span>
+                {otherBlanks.map((item) => (
+                  <button key={item.key} type="button" className="chip" disabled={followBusy} onClick={() => askField(item.key)}>
+                    {item.label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </div>
     )
@@ -1001,6 +1061,22 @@ export function Composer({
         </div>
       )}
 
+      {showSuggest && picked && pickedLastRecord && (
+        <div className="prev-judgment prev-judgment--inline" aria-label="上次的判斷參考">
+          <div className="prev-judgment__head">
+            <span>
+              上次「{picked.topic}」（{formatDateTime(pickedLastRecord.occurredAt)}）
+            </span>
+            <span className={`compare__outcome compare__outcome--${pickedLastRecord.outcome}`}>
+              {OUTCOME_LABEL[pickedLastRecord.outcome]}
+            </span>
+          </div>
+          {pickedLastRecord.viewpoint?.trim() && <p>判斷：{pickedLastRecord.viewpoint.trim()}</p>}
+          {pickedLastRecord.conclusion?.trim() && <p>行動：{pickedLastRecord.conclusion.trim()}</p>}
+          {!pickedLastRecord.viewpoint?.trim() && !pickedLastRecord.conclusion?.trim() && <p>起因：{pickedLastRecord.problem}</p>}
+        </div>
+      )}
+
       {!(view === 'record' && importOpen) && (
         <ChatInput
           {...inputProps}
@@ -1029,6 +1105,12 @@ export function Composer({
               在設定中啟用 AI
             </button>
           )}
+          <span className="composer__kbd">Ctrl+Enter 送出</span>
+        </div>
+      )}
+      {((view === 'record' && aiEnabled && !importOpen && !formOpen && !draftActive) || view === 'ask') && (
+        <div className="composer__chips composer__chips--quiet">
+          <span className="composer__kbd">Ctrl+Enter 送出</span>
         </div>
       )}
     </form>

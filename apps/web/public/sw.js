@@ -1,6 +1,6 @@
 // StarBrain service worker：讓 App 能安裝、開啟更快；資料（/api）只有幾個讀取用的路徑會留一份離線唯讀的副本，其餘不處理
 // 改了這個檔案或要強制清掉舊快取時，把版本號加一
-const CACHE = 'starbrain-v3'
+const CACHE = 'starbrain-v4'
 // 離線唯讀的資料副本；獨立一個快取，換版時不清掉
 const DATA_CACHE = 'starbrain-data-v1'
 const PRECACHE = [
@@ -13,6 +13,7 @@ const PRECACHE = [
 ]
 
 self.addEventListener('install', (event) => {
+  self.skipWaiting()
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)))
 })
 

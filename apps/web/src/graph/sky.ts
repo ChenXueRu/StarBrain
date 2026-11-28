@@ -54,23 +54,27 @@ export function drawSky(ctx: CanvasRenderingContext2D, width: number, height: nu
   const cy = height / 2
   const focal = Math.max(width, height) * 0.8
 
-  ctx.globalCompositeOperation = 'lighter'
+  const maxRadius = Math.max(width, height) * 0.55
   for (const cloud of sky.clouds) {
     const p = rotate(cloud, yaw, pitch)
-    if (p.z < 0.15) continue
+    if (p.z < 0.25) continue
     const x = cx + (p.x / p.z) * focal
     const y = cy + (p.y / p.z) * focal
-    const radius = (cloud.size / p.z) * focal
+    const radius = Math.min((cloud.size / p.z) * focal, maxRadius)
     if (x + radius < 0 || x - radius > width || y + radius < 0 || y - radius > height) continue
     // 接近畫面邊界（快轉到背面）時淡出，不會突然消失
-    const alpha = 0.16 * Math.min(1, (p.z - 0.15) / 0.35)
+    const alpha = 0.13 * Math.min(1, (p.z - 0.25) / 0.35)
     const gradient = ctx.createRadialGradient(x, y, 0, x, y, radius)
     gradient.addColorStop(0, `rgba(${cloud.color}, ${alpha})`)
     gradient.addColorStop(1, `rgba(${cloud.color}, 0)`)
+    const rx = Math.max(0, x - radius)
+    const ry = Math.max(0, y - radius)
+    const rw = Math.min(width, x + radius) - rx
+    const rh = Math.min(height, y + radius) - ry
+    if (rw <= 0 || rh <= 0) continue
     ctx.fillStyle = gradient
-    ctx.fillRect(x - radius, y - radius, radius * 2, radius * 2)
+    ctx.fillRect(rx, ry, rw, rh)
   }
-  ctx.globalCompositeOperation = 'source-over'
 
   const { stars } = sky
   const point = { x: 0, y: 0, z: 0 }

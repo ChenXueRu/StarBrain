@@ -47,6 +47,67 @@ describe('outbox', () => {
     assert.equal(calls[0].body.text, '想法')
     assert.ok(Date.parse(calls[0].body.createdAt))
     assert.ok(calls[0].body.clientRef.length >= 8)
+    assert.equal(calls[0].body.topic, undefined)
+    assert.equal(calls[0].body.sourceUrl, undefined)
+    assert.equal(calls[0].body.sourceTitle, undefined)
+    assert.equal(calls[0].body.note, undefined)
+  })
+
+  test('sendIdea 支援選填 meta，非空欄位會隨同送出並在離線暫存後正確重送', async () => {
+    mockFetch([json(201)])
+    assert.equal(
+      await sendIdea('網頁摘錄', {
+        topic: '  研究  ',
+        sourceUrl: 'https://example.com/article',
+        sourceTitle: '範例文章',
+        note: '這段值得後續驗證',
+      }),
+      'sent',
+    )
+    assert.equal(calls[0].path, '/api/ideas')
+    assert.equal(calls[0].body.text, '網頁摘錄')
+    assert.equal(calls[0].body.topic, '研究')
+    assert.equal(calls[0].body.sourceUrl, 'https://example.com/article')
+    assert.equal(calls[0].body.sourceTitle, '範例文章')
+    assert.equal(calls[0].body.note, '這段值得後續驗證')
+
+    // 空字串與純空白欄位不會夾帶送出
+    mockFetch([json(201)])
+    assert.equal(await sendIdea('僅含備註', { topic: '   ', sourceUrl: '', sourceTitle: undefined, note: ' 備註 ' }), 'sent')
+    assert.equal(calls[0].body.topic, undefined)
+    assert.equal(calls[0].body.sourceUrl, undefined)
+    assert.equal(calls[0].body.sourceTitle, undefined)
+    assert.equal(calls[0].body.note, '備註')
+
+    // 離線暫存後再 flush，仍保有完整的 meta
+    mockFetch([new TypeError('offline')])
+    assert.equal(
+      await sendIdea('離線摘錄', {
+        topic: '思考框架',
+        sourceUrl: 'https://example.com/offline',
+        sourceTitle: '離線頁面',
+        note: '先記下來',
+      }),
+      'queued',
+    )
+    const queued = getOutbox()
+    assert.equal(queued.length, 1)
+    assert.equal(queued[0].kind, 'idea')
+    if (queued[0].kind === 'idea') {
+      assert.equal(queued[0].body.topic, '思考框架')
+      assert.equal(queued[0].body.sourceUrl, 'https://example.com/offline')
+      assert.equal(queued[0].body.sourceTitle, '離線頁面')
+      assert.equal(queued[0].body.note, '先記下來')
+    }
+
+    mockFetch([json(201)])
+    assert.deepEqual(await flushOutbox(), { sent: 1, rejected: [], stopped: false })
+    assert.equal(calls[0].path, '/api/ideas')
+    assert.equal(calls[0].body.text, '離線摘錄')
+    assert.equal(calls[0].body.topic, '思考框架')
+    assert.equal(calls[0].body.sourceUrl, 'https://example.com/offline')
+    assert.equal(calls[0].body.sourceTitle, '離線頁面')
+    assert.equal(calls[0].body.note, '先記下來')
   })
 
   test('連不到（fetch 失敗、502、530）就暫存，其他錯誤照常丟出且不暫存', async () => {

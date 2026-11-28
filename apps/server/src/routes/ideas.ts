@@ -23,6 +23,9 @@ import {
 import { readAiContext, readAiSettings } from './settings.js'
 
 const TOPIC_MAX = 30
+const SOURCE_URL_MAX = 2000
+const SOURCE_TITLE_MAX = 300
+const NOTE_MAX = 5000
 // 一次「整理分類」最多處理幾則
 const ORGANIZE_LIMIT = 100
 
@@ -34,20 +37,65 @@ export const ideaFields = {
   sourceRef: z.string().min(1).nullable(),
   // 版本 6 起才有；舊備份沒有，等同未分類
   topic: z.string().trim().min(1).max(TOPIC_MAX).nullable().optional(),
+  // 版本 9 起才有；舊備份沒有，等同沒有來源或備註
+  sourceUrl: z.string().max(SOURCE_URL_MAX).nullable().optional(),
+  sourceTitle: z.string().max(SOURCE_TITLE_MAX).nullable().optional(),
+  note: z.string().max(NOTE_MAX).nullable().optional(),
 }
 
 const text = z.string().trim().min(1).max(5000)
-// clientRef 與 createdAt 給離線暫存用：重送不會重複建立，也保留當初輸入的時間
-const createSchema = z.strictObject({ text, clientRef: clientRefSchema.optional(), createdAt: isoDate.optional() })
-// 空字串當作沒有主題
-const topicInput = z
+// 空字串當作清除（存成 NULL）
+const nullableText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max)
+    .nullable()
+    .optional()
+    .transform((value) => (value === '' ? null : value))
+const topicInput = nullableText(TOPIC_MAX)
+const sourceTitleInput = nullableText(SOURCE_TITLE_MAX)
+const noteInput = nullableText(NOTE_MAX)
+const sourceUrlInput = z
   .string()
   .trim()
-  .max(TOPIC_MAX)
+  .max(SOURCE_URL_MAX)
   .nullable()
   .optional()
-  .transform((value) => (value === '' ? null : value))
-const updateSchema = z.strictObject({ text: text.optional(), done: z.boolean().optional(), topic: topicInput })
+  .transform((value, ctx) => {
+    if (value === undefined || value === null) return value
+    if (value === '') return null
+    try {
+      const url = new URL(value)
+      if (url.protocol !== 'http:' && url.protocol !== 'https:') {
+        ctx.addIssue({ code: 'custom', message: '來源網址必須使用 http 或 https' })
+        return z.NEVER
+      }
+      return value
+    } catch {
+      ctx.addIssue({ code: 'custom', message: '來源網址格式不正確' })
+      return z.NEVER
+    }
+  })
+
+// clientRef 與 createdAt 給離線暫存用：重送不會重複建立，也保留當初輸入的時間
+const createSchema = z.strictObject({
+  text,
+  clientRef: clientRefSchema.optional(),
+  createdAt: isoDate.optional(),
+  topic: topicInput,
+  sourceUrl: sourceUrlInput,
+  sourceTitle: sourceTitleInput,
+  note: noteInput,
+})
+const updateSchema = z.strictObject({
+  text: text.optional(),
+  done: z.boolean().optional(),
+  topic: topicInput,
+  sourceUrl: sourceUrlInput,
+  sourceTitle: sourceTitleInput,
+  note: noteInput,
+})
 const renameSchema = z.strictObject({
   from: z.string().trim().min(1).max(TOPIC_MAX),
   to: z.string().trim().min(1).max(TOPIC_MAX),
@@ -81,6 +129,10 @@ export function ideasRoutes(db: DatabaseSync, deps: AiDeps = {}) {
       id,
       text: body.text,
       source: 'manual',
+      topic: body.topic,
+      sourceUrl: body.sourceUrl,
+      sourceTitle: body.sourceTitle,
+      note: body.note,
       clientRef: body.clientRef,
       createdAt: time,
       updatedAt: time,
@@ -167,11 +219,11 @@ export function ideasRoutes(db: DatabaseSync, deps: AiDeps = {}) {
   app.patch('/:id', async (c) => {
     const id = c.req.param('id')
     const current = getRow(db, 'ideas', id)
-    const { text, done, topic } = await parseBody(c, updateSchema)
+    const { text, done, topic, sourceUrl, sourceTitle, note } = await parseBody(c, updateSchema)
     let doneAt: string | null | undefined
     if (done === true && current.done_at == null) doneAt = now()
     else if (done === false && current.done_at != null) doneAt = null
-    updateRow(db, 'ideas', id, { text, doneAt, topic })
+    updateRow(db, 'ideas', id, { text, doneAt, topic, sourceUrl, sourceTitle, note })
     return c.json(toJson(getRow(db, 'ideas', id)))
   })
 

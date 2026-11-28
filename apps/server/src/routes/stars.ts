@@ -72,15 +72,28 @@ export function loadStar(db: DatabaseSync, id: string) {
 // 目前只用文字相似度，資料量小，直接在記憶體比對；AI 整理也用它找候選星體（門檻較低）
 export function findSimilarStars(db: DatabaseSync, q: string, limit: number, threshold = SIMILAR_THRESHOLD) {
   if (normalize(q).length < 2) return []
-  const problems = new Map<string, string[]>()
-  for (const row of db.prepare('SELECT star_id, problem FROM records').all()) {
-    const list = problems.get(row.star_id as string) ?? []
-    list.push(row.problem as string)
-    problems.set(row.star_id as string, list)
+  const textsByStar = new Map<string, string[]>()
+  const pushText = (starId: string, text: string | null) => {
+    const trimmed = text?.trim()
+    if (!trimmed) return
+    const list = textsByStar.get(starId) ?? []
+    list.push(trimmed)
+    textsByStar.set(starId, list)
+  }
+  for (const row of db.prepare('SELECT star_id, problem, viewpoint, conclusion FROM records').all()) {
+    const id = row.star_id as string
+    pushText(id, row.problem as string)
+    pushText(id, row.viewpoint as string | null)
+    pushText(id, row.conclusion as string | null)
+  }
+  for (const row of db
+    .prepare('SELECT sc.star_id, c.name FROM star_concepts sc JOIN concepts c ON c.id = sc.concept_id')
+    .all()) {
+    pushText(row.star_id as string, row.name as string)
   }
   return listStars(db)
     .map((star) => {
-      const texts = [star.topic as string, ...(problems.get(star.id as string) ?? [])]
+      const texts = [star.topic as string, ...(textsByStar.get(star.id as string) ?? [])]
       return { star, score: Math.max(...texts.map((text) => similarity(q, text))) }
     })
     .filter((item) => item.score >= threshold)

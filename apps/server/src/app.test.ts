@@ -869,7 +869,7 @@ describe('ideas 主題', () => {
     await call('PATCH', `/api/ideas/${idea.id}`, { topic: '閱讀' })
     await make(call, '沒主題')
     const exported = (await call('GET', '/api/export')).body
-    assert.equal(exported.schemaVersion, 8)
+    assert.equal(exported.schemaVersion, 9)
     assert.deepEqual(exported.ideas.map((row: Json) => row.topic).sort(), [null, '閱讀'])
 
     const other = setup()
@@ -1040,6 +1040,57 @@ describe('ideas', () => {
       assert.equal((await call('POST', '/api/ideas/import', body)).status, 400, `案例 ${index} 應回 400`)
     }
     assert.deepEqual((await call('GET', '/api/ideas')).body, [])
+  })
+
+  test('sourceUrl、sourceTitle、note、topic 的建立、更新、清空與驗證', async () => {
+    const { call } = setup()
+
+    const plain = await call('POST', '/api/ideas', { text: '一般想法' })
+    assert.equal(plain.status, 201)
+    assert.equal(plain.body.topic, null)
+    assert.equal(plain.body.sourceUrl, null)
+    assert.equal(plain.body.sourceTitle, null)
+    assert.equal(plain.body.note, null)
+
+    const clipped = await call('POST', '/api/ideas', {
+      text: '  剪藏文章重點  ',
+      topic: ' 投資 ',
+      sourceUrl: '  https://example.com/post?a=1  ',
+      sourceTitle: '  文章標題  ',
+      note: '  這段值得再看  ',
+    })
+    assert.equal(clipped.status, 201)
+    assert.equal(clipped.body.topic, '投資')
+    assert.equal(clipped.body.sourceUrl, 'https://example.com/post?a=1')
+    assert.equal(clipped.body.sourceTitle, '文章標題')
+    assert.equal(clipped.body.note, '這段值得再看')
+
+    const updated = await call('PATCH', `/api/ideas/${clipped.body.id}`, {
+      sourceUrl: 'http://example.org/other',
+      sourceTitle: '新標題',
+      note: '更新後的備註',
+    })
+    assert.equal(updated.status, 200)
+    assert.equal(updated.body.sourceUrl, 'http://example.org/other')
+    assert.equal(updated.body.sourceTitle, '新標題')
+    assert.equal(updated.body.note, '更新後的備註')
+
+    const clearedNote = await call('PATCH', `/api/ideas/${clipped.body.id}`, { note: '   ' })
+    assert.equal(clearedNote.status, 200)
+    assert.equal(clearedNote.body.note, null)
+    assert.equal(clearedNote.body.sourceUrl, 'http://example.org/other')
+
+    const clearedUrlAndTitle = await call('PATCH', `/api/ideas/${clipped.body.id}`, { sourceUrl: null, sourceTitle: '' })
+    assert.equal(clearedUrlAndTitle.status, 200)
+    assert.equal(clearedUrlAndTitle.body.sourceUrl, null)
+    assert.equal(clearedUrlAndTitle.body.sourceTitle, null)
+
+    for (const badUrl of ['javascript:alert(1)', 'ftp://example.com/file', 'not-a-url', `https://example.com/${'a'.repeat(2000)}`]) {
+      assert.equal((await call('POST', '/api/ideas', { text: 'x', sourceUrl: badUrl })).status, 400)
+      assert.equal((await call('PATCH', `/api/ideas/${clipped.body.id}`, { sourceUrl: badUrl })).status, 400)
+    }
+    assert.equal((await call('POST', '/api/ideas', { text: 'x', sourceTitle: 'a'.repeat(301) })).status, 400)
+    assert.equal((await call('POST', '/api/ideas', { text: 'x', note: 'a'.repeat(5001) })).status, 400)
   })
 })
 
@@ -1294,7 +1345,7 @@ describe('export / import', () => {
     const res = await call('GET', '/api/export')
     assert.equal(res.status, 200)
     assert.equal(res.body.app, 'starbrain')
-    assert.equal(res.body.schemaVersion, 8)
+    assert.equal(res.body.schemaVersion, 9)
     assert.ok(Date.parse(res.body.exportedAt))
     assert.equal(res.body.categories.length, 1)
     assert.equal(res.body.groups.length, 2)
@@ -1348,7 +1399,7 @@ describe('export / import', () => {
     assert.equal(res.body.ideas, 0)
     assert.equal(res.body.stars, 2)
     const after = (await target.call('GET', '/api/export')).body
-    assert.equal(after.schemaVersion, 8)
+    assert.equal(after.schemaVersion, 9)
     assert.deepEqual(after.ideas, [])
   })
 
@@ -1365,8 +1416,43 @@ describe('export / import', () => {
     assert.equal(res.body.records, 2)
     assert.equal(res.body.ideas, 2)
     const after = (await target.call('GET', '/api/export')).body
-    assert.equal(after.schemaVersion, 8)
+    assert.equal(after.schemaVersion, 9)
     assert.ok([...after.records, ...after.ideas].every((row: Json) => row.clientRef === null))
+  })
+
+  test('備份匯出與匯入完整保留 ideas 的 sourceUrl、sourceTitle、note，且支援匯入舊版 v8 備份', async () => {
+    const source = setup()
+    await source.call('POST', '/api/ideas', {
+      text: '有來源的筆記',
+      topic: '研究',
+      sourceUrl: 'https://example.com/article',
+      sourceTitle: '一篇好文章',
+      note: '備註內容',
+    })
+    const exported = (await source.call('GET', '/api/export')).body
+    assert.equal(exported.schemaVersion, 9)
+    assert.equal(exported.ideas[0].sourceUrl, 'https://example.com/article')
+    assert.equal(exported.ideas[0].sourceTitle, '一篇好文章')
+    assert.equal(exported.ideas[0].note, '備註內容')
+
+    const target = setup()
+    assert.equal((await target.call('POST', '/api/import', exported)).status, 200)
+    assert.deepEqual(strip((await target.call('GET', '/api/export')).body), strip(exported))
+
+    const v8 = structuredClone(exported)
+    v8.schemaVersion = 8
+    for (const row of v8.ideas) {
+      delete row.sourceUrl
+      delete row.sourceTitle
+      delete row.note
+    }
+    const legacyTarget = setup()
+    assert.equal((await legacyTarget.call('POST', '/api/import', v8)).status, 200)
+    const legacyIdea = (await legacyTarget.call('GET', '/api/ideas')).body[0]
+    assert.equal(legacyIdea.text, '有來源的筆記')
+    assert.equal(legacyIdea.sourceUrl, null)
+    assert.equal(legacyIdea.sourceTitle, null)
+    assert.equal(legacyIdea.note, null)
   })
 
   test('備份保留 clientRef，重複的 clientRef 會被拒絕', async () => {
@@ -1406,7 +1492,7 @@ describe('export / import', () => {
     }
     const bad: Json[] = [
       mutate((d) => (d.app = 'other')),
-      mutate((d) => (d.schemaVersion = 9)),
+      mutate((d) => (d.schemaVersion = 10)),
       mutate((d) => (d.schemaVersion = 0)),
       mutate((d) => delete d.records),
       mutate((d) => delete d.ideas),
@@ -1596,5 +1682,19 @@ describe('graph：相似事件', () => {
     assert.deepEqual([res.body[1].linked, res.body[1].shared], [true, []])
     assert.equal(res.body[2].linked, false)
     assert.equal((await call('GET', '/api/graph/stars/nope/related')).status, 404)
+  })
+})
+
+describe('跨域', () => {
+  // 瀏覽器擴充功能靠 manifest 的 host_permissions 直接連線，不需要跨域標頭；任何來源都不給，別的擴充功能或網站才讀不到資料
+  test('任何來源都不給跨域標頭（包含擴充功能）', async () => {
+    const { app } = setup()
+    for (const origin of ['chrome-extension://test-ext-id', 'edge-extension://test-edge-id', 'https://evil.example']) {
+      const preflight = await app.request('/api/ideas', { method: 'OPTIONS', headers: { Origin: origin } })
+      assert.equal(preflight.headers.get('access-control-allow-origin'), null)
+      const get = await app.request('/api/ideas', { headers: { Origin: origin } })
+      assert.equal(get.headers.get('access-control-allow-origin'), null)
+      assert.equal(get.headers.get('access-control-allow-credentials'), null)
+    }
   })
 })

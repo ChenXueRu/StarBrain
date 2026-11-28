@@ -935,6 +935,25 @@ describe('POST /api/ai/import-chat', () => {
     assert.ok(sent[0].messages.map((m: Json) => m.content).join('\n').includes('先私下溝通'))
     assert.equal((await call('POST', '/api/ai/follow-up', { text: CHAT, problem: '被打斷', nodes, skip: [], aiAnswer: 'x'.repeat(2001) })).status, 400)
   })
+
+  test('/follow-up 可指定 focus 節點並帶 avoidQuestion 換個問法', async () => {
+    const { call, useOllama, answers, sent } = setupImport()
+    await useOllama()
+    answers.push({ question: '你最後怎麼判斷哪個方案比較好？', options })
+    const nodes = { awareness: '', idea: '', mindset: '', mindsetFrameworks: [], thinking: '', viewpoint: '', conclusion: '' }
+    const res = await call('POST', '/api/ai/follow-up', {
+      text: '正在比較兩個報價方案',
+      problem: '比較報價方案',
+      nodes,
+      skip: [],
+      focus: 'viewpoint',
+      avoidQuestion: '你當下覺得焦慮嗎？',
+    })
+    assert.equal(res.status, 200)
+    assert.equal(res.body.followUp.field, 'viewpoint')
+    const prompt = sent[0].messages.map((m: Json) => m.content).join('\n')
+    assert.ok(prompt.includes('觀點') && prompt.includes('你當下覺得焦慮嗎？'))
+  })
 })
 
 describe('POST /api/ai/ask 與脈絡', () => {

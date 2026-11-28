@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>StarBrain 資訊停駐站</title>
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <main class="popup">
+      <header class="header">
+        <div class="brand">
+          <span class="brand-star" aria-hidden="true">★</span>
+          <div>
+            <h1 class="brand-title">StarBrain 資訊停駐站</h1>
+            <p class="brand-sub">快速收錄網頁摘錄與即時靈感</p>
+          </div>
+        </div>
+        <button id="open-dock-btn" type="button" class="btn-ghost" title="在新分頁開啟 StarBrain 資訊停駐站">
+          開啟資訊停駐站
+        </button>
+      </header>
+
+      <section id="pending-banner" class="pending-banner hidden" aria-live="polite">
+        <div class="pending-info">
+          <span class="pending-dot" aria-hidden="true"></span>
+          <span id="pending-text">尚有 0 筆離線暫存待送出</span>
+        </div>
+        <button id="flush-btn" type="button" class="btn-pending">立即補送</button>
+      </section>
+
+      <form id="clip-form" class="form">
+        <label class="field">
+          <span class="field-label">
+            摘錄／靈感內容
+            <span class="field-hint">Ctrl+Enter 送出</span>
+          </span>
+          <textarea
+            id="clip-text"
+            rows="4"
+            maxlength="5000"
+            placeholder="輸入或從網頁反白帶入摘錄內容…"
+            required
+          ></textarea>
+        </label>
+
+        <div class="source-box">
+          <label class="checkbox-row">
+            <input id="include-source" type="checkbox" checked />
+            <span>附帶網頁來源</span>
+          </label>
+          <div id="source-preview" class="source-preview">
+            <div id="source-title" class="source-title">未取得網頁標題</div>
+            <div id="source-url" class="source-url">未取得網頁網址</div>
+          </div>
+        </div>
+
+        <label class="field">
+          <span class="field-label">
+            我的想法／備註
+            <span class="field-optional">選填</span>
+          </span>
+          <textarea
+            id="clip-note"
+            rows="2"
+            maxlength="2000"
+            placeholder="補充當下的想法、脈絡或待辦…"
+          ></textarea>
+        </label>
+
+        <label class="field">
+          <span class="field-label">
+            主題
+            <span class="field-optional">選填，最多 30 字</span>
+          </span>
+          <input
+            id="clip-topic"
+            type="text"
+            maxlength="30"
+            placeholder="例如：產品靈感、閱讀筆記、技術研究"
+          />
+        </label>
+
+        <div id="form-status" class="status hidden" role="status" aria-live="polite"></div>
+
+        <button id="submit-btn" type="submit" class="btn-primary">
+          加入資訊停駐站
+        </button>
+      </form>
+
+      <details id="settings-details" class="settings">
+        <summary class="settings-summary">
+          <span>設定</span>
+          <span class="settings-chevron" aria-hidden="true">▾</span>
+        </summary>
+        <div class="settings-body">
+          <label class="field">
+            <span class="field-label">StarBrain 網址</span>
+            <div class="input-row">
+              <input
+                id="server-url"
+                type="url"
+                placeholder="http://127.0.0.1:3700"
+                autocomplete="off"
+                spellcheck="false"
+              />
+              <button id="test-conn-btn" type="button" class="btn-secondary">測試連線</button>
+            </div>
+          </label>
+
+          <div id="conn-status" class="status hidden" role="status" aria-live="polite"></div>
+
+          <label class="checkbox-row settings-check">
+            <input id="show-floating-btn" type="checkbox" checked />
+            <span>反白時顯示浮動鈕</span>
+          </label>
+        </div>
+      </details>
+    </main>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -53,6 +53,9 @@ const followUpSchema = z.strictObject({
   skip: z.array(z.enum(FOLLOW_UP_FIELDS)).max(FOLLOW_UP_FIELDS.length),
   // 匯入 AI 對話的紀錄：AI 觀點摘要，讓追問知道使用者看過什麼
   aiAnswer: z.string().max(AI_ANSWER_MAX).nullable().optional(),
+  // 可指定想先追問的空節點，以及換個問法時要避開的先前問題
+  focus: z.enum(FOLLOW_UP_FIELDS).optional(),
+  avoidQuestion: z.string().trim().max(200).nullable().optional(),
 })
 const finalizeSchema = z.strictObject({
   summary: z.string().trim().min(1).max(AI_CONTEXT_MAX),
@@ -132,8 +135,10 @@ export function aiRoutes(db: DatabaseSync, deps: AiDeps = {}) {
   })
 
   app.post('/follow-up', async (c) => {
-    const { text, problem, nodes, skip, aiAnswer } = await parseBody(c, followUpSchema)
-    return c.json({ followUp: await askFollowUp(provider(), text, problem, nodes, skip, readAiContext(db), { aiAnswer }) })
+    const { text, problem, nodes, skip, aiAnswer, focus, avoidQuestion } = await parseBody(c, followUpSchema)
+    return c.json({
+      followUp: await askFollowUp(provider(), text, problem, nodes, skip, readAiContext(db), { aiAnswer, focus, avoidQuestion }),
+    })
   })
 
   // 給 AI 的背景說明：先根據已存的內容擬草稿（附一個問題），使用者回答後再融入說明

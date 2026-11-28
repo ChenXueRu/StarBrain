@@ -128,6 +128,12 @@ export const migrations: string[] = [
     JOIN star_groups g ON g.id = s.group_id AND g.level = 1
     JOIN concepts c ON c.name = g.name;
   `,
+  // 想法收件匣的來源網址、網頁標題與備註（供瀏覽器擴充功能擷取網頁用）
+  `
+  ALTER TABLE ideas ADD COLUMN source_url TEXT;
+  ALTER TABLE ideas ADD COLUMN source_title TEXT;
+  ALTER TABLE ideas ADD COLUMN note TEXT;
+  `,
 ]
 
 export const SCHEMA_VERSION = migrations.length

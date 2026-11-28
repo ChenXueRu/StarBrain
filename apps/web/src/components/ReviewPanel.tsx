@@ -4,7 +4,7 @@ import { askUniverse, getReview, getWeeklyReview } from '../api'
 import type { Review, WeeklyReview } from '../api'
 
 type Props = {
-  open: boolean; onClose: () => void; onOpenStar: (id: string) => void
+  open: boolean; onClose: () => void; onOpenStar: (id: string, recordId?: string) => void
   refreshKey: number; aiEnabled: boolean
 }
 const shortDate = (iso: string) => {
@@ -81,7 +81,7 @@ export function ReviewPanel({ open, onClose, onOpenStar, refreshKey, aiEnabled }
     }
   }
   const maxCount = Math.max(1, ...(review?.byTime.buckets.map((bucket) => bucket.slow + bucket.fast) ?? []))
-  const openStar = (id: string) => { onClose(); onOpenStar(id) }
+  const openStar = (id: string, recordId?: string) => { onClose(); onOpenStar(id, recordId) }
 
   return <div className="overlay" onClick={onClose}>
     <aside className="panel review" role="dialog" aria-modal="true" aria-label="回顧" onClick={(e) => e.stopPropagation()}>
@@ -131,7 +131,7 @@ export function ReviewPanel({ open, onClose, onOpenStar, refreshKey, aiEnabled }
           <p className="panel__hint">快思考＋失敗</p>
           {!review.fastFailures.length && <p className="panel__hint">這段期間沒有快思考失敗的紀錄</p>}
           <ul className="review__list">{review.fastFailures.map((record) => <li key={record.recordId}>
-            <button className="review__item" onClick={() => openStar(record.starId)}>
+            <button className="review__item" onClick={() => openStar(record.starId, record.recordId)}>
               <strong>{record.topic}</strong><span>{shortDate(record.occurredAt)}</span>
               <span>{record.problem}</span><span>{record.idea ?? '未填想法'} → {record.conclusion ?? '未填結論'}</span>
             </button>

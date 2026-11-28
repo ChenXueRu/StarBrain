@@ -1,9 +1,11 @@
-import { Check, ChevronDown, ChevronRight, CloudOff, Pencil, Trash2, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, CloudOff, ExternalLink, Pencil, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import { deleteIdea, draftAiProfile, finalizeAiProfile, getSettings, organizeIdeas, renameIdeaTopic, saveSettings, updateIdea } from '../api'
 import type { Idea } from '../api'
+import { formatSourceLabel, isSafeHttpUrl, shortIdeaDate } from '../ideaUtils'
 import { queuedMessage, sendIdea, useOutbox } from '../outbox'
+import { ConfirmDialog, PromptDialog } from './ConfirmDialog'
 import { ProfileDialog } from './ProfileDialog'
 import type { OutboxItem } from '../outbox'
 
@@ -12,6 +14,7 @@ type QueuedIdea = Extract<OutboxItem, { kind: 'idea' }>
 type Props = {
   open: boolean
   onClose: () => void
+  onOpenDock?: () => void
   ideas: Idea[]
   onIdeasChanged: () => Promise<void>
   // 把一則或同一主題的多則想法一起整理成紀錄
@@ -43,15 +46,10 @@ function writeDraft(value: string) {
   }
 }
 
-const shortDate = (iso: string) => {
-  const date = new Date(iso)
-  return `${date.getMonth() + 1}/${date.getDate()}`
-}
-
 const isLong = (text: string) => text.length > LONG_TEXT || text.split('\n').length > 4
 const label = (text: string) => (text.length > 20 ? `${text.slice(0, 20)}…` : text)
 
-export function IdeasPanel({ open, onClose, ideas, onIdeasChanged, onOrganize, aiEnabled }: Props) {
+export function IdeasPanel({ open, onClose, onOpenDock, ideas, onIdeasChanged, onOrganize, aiEnabled }: Props) {
   const [draft, setDraft] = useState(readDraft)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editText, setEditText] = useState('')
@@ -67,6 +65,8 @@ export function IdeasPanel({ open, onClose, ideas, onIdeasChanged, onOrganize, a
   const [profile, setProfile] = useState<{ summary: string; question: string | null } | null>(null)
   const [profileBusy, setProfileBusy] = useState(false)
   const [profileError, setProfileError] = useState('')
+  const [confirmState, setConfirmState] = useState<{ title: string; message: string; danger?: boolean; action: () => void } | null>(null)
+  const [promptIdea, setPromptIdea] = useState<Idea | null>(null)
   const queued = useOutbox().filter((item): item is QueuedIdea => item.kind === 'idea')
 
   useEffect(() => {
@@ -144,12 +144,11 @@ export function IdeasPanel({ open, onClose, ideas, onIdeasChanged, onOrganize, a
   }
 
   const move = (idea: Idea, value: string) => {
-    let topic = value
     if (value === NEW_TOPIC) {
-      topic = window.prompt('新主題的名稱（30 字內）')?.trim() ?? ''
-      if (!topic) return
+      setPromptIdea(idea)
+      return
     }
-    void run(() => updateIdea(idea.id, { topic: topic === '' ? null : topic }))
+    void run(() => updateIdea(idea.id, { topic: value === '' ? null : value }))
   }
 
   const saveRename = async () => {
@@ -187,7 +186,11 @@ export function IdeasPanel({ open, onClose, ideas, onIdeasChanged, onOrganize, a
       // 讀不到就用畫面上已知的
     }
     if (context.trim()) {
-      if (window.confirm('用目前的背景說明重新分類所有未完成的想法？手動調整過的主題會被覆蓋。')) await reclassify()
+      setConfirmState({
+        title: '重新分類想法',
+        message: '用目前的背景說明重新分類所有未完成的想法？手動調整過的主題會被覆蓋。',
+        action: () => void reclassify(),
+      })
       return
     }
     setOrganizing(true)
@@ -240,8 +243,12 @@ export function IdeasPanel({ open, onClose, ideas, onIdeasChanged, onOrganize, a
   }
 
   const remove = (idea: Idea) => {
-    if (!window.confirm('刪除這個想法？')) return
-    void run(() => deleteIdea(idea.id))
+    setConfirmState({
+      title: '刪除想法',
+      message: '確定要刪除這個想法嗎？',
+      danger: true,
+      action: () => void run(() => deleteIdea(idea.id)),
+    })
   }
 
   const toggleExpanded = (id: string) => {
@@ -335,10 +342,23 @@ export function IdeasPanel({ open, onClose, ideas, onIdeasChanged, onOrganize, a
                   {expanded ? '收起' : '顯示全文'}
                 </button>
               )}
+              {idea.sourceUrl &&
+                (isSafeHttpUrl(idea.sourceUrl) ? (
+                  <a className="idea__source" href={idea.sourceUrl} target="_blank" rel="noopener noreferrer">
+                    <ExternalLink size={12} />
+                    <span>{formatSourceLabel(idea.sourceUrl, idea.sourceTitle)}</span>
+                  </a>
+                ) : (
+                  <span className="idea__source">
+                    <ExternalLink size={12} />
+                    <span>{formatSourceLabel(idea.sourceUrl, idea.sourceTitle)}</span>
+                  </span>
+                ))}
+              {idea.note && <p className="idea__note">{idea.note}</p>}
             </>
           )}
         </div>
-        {!editing && <span className="idea__date">{shortDate(idea.createdAt)}</span>}
+        {!editing && <span className="idea__date">{shortIdeaDate(idea.createdAt)}</span>}
         {!done && !editing && (
           <button className="icon-button" aria-label={`編輯「${label(idea.text)}」`} onClick={() => startEdit(idea)}>
             <Pencil size={16} />
@@ -361,9 +381,16 @@ export function IdeasPanel({ open, onClose, ideas, onIdeasChanged, onOrganize, a
       </span>
       <div className="idea__main">
         <p className="idea__text">{item.body.text}</p>
+        {item.body.sourceUrl && (
+          <span className="idea__source">
+            <ExternalLink size={12} />
+            <span>{formatSourceLabel(item.body.sourceUrl, item.body.sourceTitle)}</span>
+          </span>
+        )}
+        {item.body.note && <p className="idea__note">{item.body.note}</p>}
         <span className="idea__tag">待送出</span>
       </div>
-      <span className="idea__date">{shortDate(item.body.createdAt)}</span>
+      <span className="idea__date">{shortIdeaDate(item.body.createdAt)}</span>
     </li>
   )
 
@@ -437,9 +464,16 @@ export function IdeasPanel({ open, onClose, ideas, onIdeasChanged, onOrganize, a
       <aside className="panel" role="dialog" aria-label="想法收件匣" onClick={(e) => e.stopPropagation()}>
         <header className="panel__header">
           <h2>想法收件匣</h2>
-          <button className="icon-button" aria-label="關閉" onClick={onClose}>
-            <X size={20} />
-          </button>
+          <div className="panel__header-actions">
+            {onOpenDock && (
+              <button type="button" className="button idea-dock-link" onClick={onOpenDock}>
+                停駐站
+              </button>
+            )}
+            <button className="icon-button" aria-label="關閉" onClick={onClose}>
+              <X size={20} />
+            </button>
+          </div>
         </header>
 
         <div className="category-add idea-add">
@@ -489,6 +523,32 @@ export function IdeasPanel({ open, onClose, ideas, onIdeasChanged, onOrganize, a
           </section>
         )}
       </aside>
+      <ConfirmDialog
+        open={confirmState !== null}
+        title={confirmState?.title ?? ''}
+        message={confirmState?.message ?? ''}
+        confirmLabel={confirmState?.danger ? '刪除' : '確定'}
+        danger={confirmState?.danger}
+        onConfirm={() => {
+          const action = confirmState?.action
+          setConfirmState(null)
+          action?.()
+        }}
+        onCancel={() => setConfirmState(null)}
+      />
+      <PromptDialog
+        open={promptIdea !== null}
+        title="新主題名稱"
+        placeholder="輸入主題名稱（30 字內）"
+        maxLength={30}
+        confirmLabel="套用"
+        onSubmit={(topic) => {
+          const target = promptIdea
+          setPromptIdea(null)
+          if (target) void run(() => updateIdea(target.id, { topic }))
+        }}
+        onCancel={() => setPromptIdea(null)}
+      />
     </div>
   )
 }

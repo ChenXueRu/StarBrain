@@ -425,13 +425,23 @@ export async function importConversation(
 // 和整理分開呼叫，整理的提示詞才不會變長而影響正確率；追問哪個節點由程式決定，不交給模型
 // 使用者回答（或跳過）後，前端再用目前的節點內容呼叫一次，直到六個節點都有內容
 
-const FOLLOW_UP_SYSTEM = `你是 StarBrain 的追問助手。使用者正在記下一段經驗，其中有一個思考節點還沒有內容。請針對這個節點問他一句簡短的問題，並準備兩個候選答案讓他一鍵選擇。
+const FOLLOW_UP_SYSTEM = `你是 StarBrain 的追問助手。使用者正在記下一段經驗，其中有一個思考節點還沒有內容。請針對「指定的節點」問他一句簡短的問題，並準備兩個候選答案讓他一鍵選擇。
 
 規則：
-1. question：一句話，繁體中文，30 字內，口語、具體扣住這件事，不要評論或說教。
-2. options：剛好兩個，各 20 字內，用使用者第一人稱的口吻，兩個方向不同，都要合乎上下文、可能是他真實的想法。
-3. 選項會直接存成那個節點的內容，所以每個選項要能單獨讀懂，不要只寫「是」「不是」「有」「沒有」。
-4. 所有輸出一律用繁體中文。`
+1. question：一句話，繁體中文，30 字內，口語、必須直接扣住「起因」或「使用者說的話」裡提到的具體人事物，不要問空泛或離題的問題，不要評論或說教。
+2. options：剛好兩個，各 20 字內，用使用者第一人稱的口吻，兩個方向明確不同，都要緊扣這件事的實際脈絡、可能是他真實的想法或做法。
+3. 嚴格依據已提供的內容提問與擬選項：不可編造使用者沒提到的人物、原因、場景或情緒；不可重複或矛盾於「已整理的紀錄」裡已經填過的內容。
+4. 選項會直接存成那個節點的內容，所以每個選項要能單獨讀懂，不要寫「是」「不是」「有」「沒有」「還好」「沒特別想法」這類無意義的敷衍句。
+5. 如果使用者要求「換個問法」（附上先前不合適的問題），請換一個完全不同的切入角度，不要重複類似的問法或選項。
+6. 所有輸出一律用繁體中文。
+
+好的範例：
+- 起因「簡報被主管打斷要求重改」，追問「換角度」：
+  question：「如果站在主管的角度，他急著打斷你可能是為了什麼？」
+  options：["他可能怕進度來不及，想先抓重點", "他可能覺得目前方向跟客戶需求不同"]
+避免的壞範例：
+- 離題或硬套沒提到的事（例如使用者在比價買筆電，卻問「你是不是很怕被同事笑？」）。
+- 兩個選項意思幾乎一樣，或只是肯定／否定。`
 
 const followUpSchema = z.object({ question: z.string(), options: z.array(z.string()) })
 
@@ -474,9 +484,9 @@ export async function askFollowUp(
   nodes: DraftNodes,
   skip: readonly FollowUpField[],
   context = '',
-  extra: { aiAnswer?: string | null; focus?: FollowUpField } = {},
+  extra: { aiAnswer?: string | null; focus?: FollowUpField; avoidQuestion?: string | null } = {},
 ): Promise<FollowUp | null> {
-  const { aiAnswer, focus } = extra
+  const { aiAnswer, focus, avoidQuestion } = extra
   // 只留 focus 一個節點不跳過：它還空著 nextFollowUpField 才會回傳它
   const focusEmpty =
     focus !== undefined && !skip.includes(focus) && nextFollowUpField(nodes, FOLLOW_UP_FIELDS.filter((item) => item !== focus)) === focus
@@ -489,6 +499,7 @@ export async function askFollowUp(
     `要追問的節點：${aiAnswer && field === 'conclusion' ? AI_CONCLUSION_TARGET : FOLLOW_UP_TARGETS[field]}`,
     `已整理的紀錄：\n- 問題：${problem}${filledLines.length > 0 ? `\n${filledLines.join('\n')}` : ''}`,
     ...(aiAnswer ? [`AI 的回答摘要（不是使用者的結論）：\n${aiAnswer}`] : []),
+    ...(avoidQuestion?.trim() ? [`先前這個問法不合適，請換一個更貼近事件的角度，不要重複類似問題或選項：\n${avoidQuestion.trim()}`] : []),
     `使用者說的話：\n${text}`,
   ].join('\n\n')
   try {

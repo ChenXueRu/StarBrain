@@ -5,9 +5,22 @@ import { getInboxCache, relayToInbox } from './inbox'
 
 // 連不到電腦時，新紀錄與新想法先存在這台裝置，恢復連線後依序送出
 // relayedAt：已經放進雲端收件匣的時間；仍留在本機，之後正常送出時伺服器靠 clientRef 去重
+export type IdeaMeta = {
+  topic?: string
+  sourceUrl?: string
+  sourceTitle?: string
+  note?: string
+}
+
 export type OutboxItem =
   | { clientRef: string; kind: 'entry'; body: EntryInput; queuedAt: string; relayedAt?: string }
-  | { clientRef: string; kind: 'idea'; body: { text: string; createdAt: string }; queuedAt: string; relayedAt?: string }
+  | {
+      clientRef: string
+      kind: 'idea'
+      body: { text: string; createdAt: string } & IdeaMeta
+      queuedAt: string
+      relayedAt?: string
+    }
 
 export const QUEUED_MESSAGE = '目前連不到電腦，已暫存在這台裝置，恢復連線後會自動送出'
 export const RELAYED_MESSAGE = '電腦目前離線，已送到雲端收件匣，電腦開機後會自動匯入'
@@ -23,17 +36,33 @@ let cacheRaw: string | null = null
 let memoryOnly = false
 const listeners = new Set<() => void>()
 
+const isOptionalString = (value: unknown) => value === undefined || typeof value === 'string'
+
 const isItem = (value: unknown): value is OutboxItem => {
   const item = value as Partial<OutboxItem> | null
-  return (
-    typeof item === 'object' &&
-    item !== null &&
-    typeof item.clientRef === 'string' &&
-    (item.kind === 'entry' || item.kind === 'idea') &&
-    typeof item.body === 'object' &&
-    item.body !== null &&
-    typeof item.queuedAt === 'string'
-  )
+  if (
+    typeof item !== 'object' ||
+    item === null ||
+    typeof item.clientRef !== 'string' ||
+    (item.kind !== 'entry' && item.kind !== 'idea') ||
+    typeof item.body !== 'object' ||
+    item.body === null ||
+    typeof item.queuedAt !== 'string'
+  ) {
+    return false
+  }
+  if (item.kind === 'idea') {
+    const body = item.body as Partial<Extract<OutboxItem, { kind: 'idea' }>['body']>
+    return (
+      typeof body.text === 'string' &&
+      typeof body.createdAt === 'string' &&
+      isOptionalString(body.topic) &&
+      isOptionalString(body.sourceUrl) &&
+      isOptionalString(body.sourceTitle) &&
+      isOptionalString(body.note)
+    )
+  }
+  return true
 }
 
 function parse(raw: string | null): OutboxItem[] {
@@ -131,9 +160,22 @@ export async function sendEntry(input: EntryInput): Promise<EntryResult | null> 
 }
 
 // 送出一個想法；回傳 'queued' 代表暫存了
-export async function sendIdea(text: string): Promise<'sent' | 'queued'> {
+export async function sendIdea(text: string, meta?: IdeaMeta): Promise<'sent' | 'queued'> {
   const clientRef = newRef()
-  const body = { text, createdAt: new Date().toISOString() }
+  const body: Extract<OutboxItem, { kind: 'idea' }>['body'] = {
+    text,
+    createdAt: new Date().toISOString(),
+  }
+  if (meta) {
+    const topic = meta.topic?.trim()
+    const sourceUrl = meta.sourceUrl?.trim()
+    const sourceTitle = meta.sourceTitle?.trim()
+    const note = meta.note?.trim()
+    if (topic) body.topic = topic
+    if (sourceUrl) body.sourceUrl = sourceUrl
+    if (sourceTitle) body.sourceTitle = sourceTitle
+    if (note) body.note = note
+  }
   try {
     await createIdea({ ...body, clientRef })
     return 'sent'

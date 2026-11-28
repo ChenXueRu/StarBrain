@@ -105,12 +105,40 @@ function regionOf(universe: Universe, topic: Topic): RegionId {
   return [...count.entries()].reduce((best, next) => (next[1] > best[1] ? next : best))[0]
 }
 
+export type UniverseTopicItem = {
+  id: string
+  name: string
+  region: RegionId
+  regionName: string
+  detail: string
+  entryIds: string[]
+}
+
+// 供目錄與星圖共用的主題清單（依大分區排序，同一區照手冊順序）
+export function universeTopics(universe: Universe): UniverseTopicItem[] {
+  const topics = topicsOf(universe)
+  const order: RegionId[] = REGIONS.map((item) => item.id)
+  const regionName = (id: RegionId) => REGIONS.find((item) => item.id === id)!.name
+  return topics
+    .map((topic) => {
+      const reg = regionOf(universe, topic)
+      return {
+        id: topic.id,
+        name: topicName(universe, topic),
+        region: reg,
+        regionName: regionName(reg),
+        detail: topicDetail(topic),
+        entryIds: topic.entryIds,
+      }
+    })
+    .sort((a, b) => order.indexOf(a.region) - order.indexOf(b.region))
+}
+
 // 手冊宇宙畫成關聯圖：每一條是一顆星，同一個主題的條目聚成一個星系，同一大分區的星系靠在一起；
 // 內文互相提到的用虛線連起來。反例用警示色的環、使用方式用亮的星，和「我的宇宙」共用同一套畫法
 export function universeGraph(universe: Universe): Graph {
-  const topics = topicsOf(universe)
-  const region = new Map(topics.map((topic) => [topic.id, regionOf(universe, topic)]))
-  const topicOf = new Map(topics.flatMap((topic) => topic.entryIds.map((id) => [id, topic.id] as const)))
+  const topicItems = universeTopics(universe)
+  const topicOf = new Map(topicItems.flatMap((topic) => topic.entryIds.map((id) => [id, topic.id] as const)))
   const stars: GraphStar[] = universe.entries.map((entry) => ({
     id: entry.id,
     topic: `${entry.id} ${entry.title}`,
@@ -141,18 +169,13 @@ export function universeGraph(universe: Universe): Graph {
       return [{ id: key, aId: entry.id, bId: other, note: null, createdAt: '' }]
     }),
   )
-  const order: RegionId[] = REGIONS.map((item) => item.id)
-  const regionName = (id: RegionId) => REGIONS.find((item) => item.id === id)!.name
-  // 主題清單（快捷鍵 1～9）依大分區排，同一區裡照手冊的順序
-  const concepts = topics
-    .map((topic) => ({
-      id: topic.id,
-      name: topicName(universe, topic),
-      detail: `${regionName(region.get(topic.id)!)}｜${topicDetail(topic)}`,
-      starCount: topic.entryIds.length,
-      region: region.get(topic.id)!,
-    }))
-    .sort((a, b) => order.indexOf(a.region) - order.indexOf(b.region))
+  const concepts = topicItems.map((topic) => ({
+    id: topic.id,
+    name: topic.name,
+    detail: `${topic.regionName}｜${topic.detail}`,
+    starCount: topic.entryIds.length,
+    region: topic.region,
+  }))
   const used = new Set(concepts.map((item) => item.region))
   return { stars, concepts, links, regions: REGIONS.filter((item) => used.has(item.id)).map(({ id, name }) => ({ id, name })) }
 }
@@ -275,5 +298,75 @@ export function saveUniverseId(id: string) {
     localStorage.setItem(UNIVERSE_KEY, id)
   } catch {
     // 存不了就只是下次回到我的宇宙
+  }
+}
+
+// 速讀模式：濾掉冗長的出處行與節目佐證表格，只留核心推理（一句話、觸發訊號、推論步驟、成立條件、保留等）
+export function compactEntryBody(body: string): string {
+  const out: string[] = []
+  for (const line of body.split('\n')) {
+    const trimmed = line.trim()
+    if (!trimmed) {
+      out.push('')
+      continue
+    }
+    if (trimmed === '---') continue
+    if (trimmed.startsWith('|')) continue
+    if (/^[-*]\s*\*\*出處\*\*/.test(trimmed)) continue
+    out.push(line)
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+}
+
+// 從補充內容裡抓出「**怎麼用**」段落，收合或速讀時也能一眼看到實戰重點
+export function extractHowToUse(body: string): string | null {
+  const match = /\*\*怎麼用\*\*[：:]?\s*([\s\S]*)$/.exec(body)
+  if (!match) return null
+  const text = match[1].trim()
+  return text || null
+}
+
+export type UniverseMarks = { read: string[]; bookmarked: string[] }
+
+const marksKey = (universeId: string) => `starbrain.universeMarks.${universeId}`
+
+export function readUniverseMarks(universeId: string): UniverseMarks {
+  try {
+    const raw = localStorage.getItem(marksKey(universeId))
+    if (!raw) return { read: [], bookmarked: [] }
+    const parsed = JSON.parse(raw) as Partial<UniverseMarks>
+    return {
+      read: Array.isArray(parsed.read) ? parsed.read.filter((x): x is string => typeof x === 'string') : [],
+      bookmarked: Array.isArray(parsed.bookmarked) ? parsed.bookmarked.filter((x): x is string => typeof x === 'string') : [],
+    }
+  } catch {
+    return { read: [], bookmarked: [] }
+  }
+}
+
+export function saveUniverseMarks(universeId: string, marks: UniverseMarks) {
+  try {
+    localStorage.setItem(marksKey(universeId), JSON.stringify(marks))
+  } catch {
+    // 存不了就算了
+  }
+}
+
+export function readBoolPref(key: string, fallback: boolean): boolean {
+  try {
+    const value = localStorage.getItem(key)
+    if (value === '1') return true
+    if (value === '0') return false
+    return fallback
+  } catch {
+    return fallback
+  }
+}
+
+export function saveBoolPref(key: string, value: boolean) {
+  try {
+    localStorage.setItem(key, value ? '1' : '0')
+  } catch {
+    // 忽略
   }
 }

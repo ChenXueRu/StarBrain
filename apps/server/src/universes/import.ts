@@ -10,7 +10,7 @@ import { convertPlaybook, parseWindowData } from './playbook.js'
 import { CARDS_FILE, UNIVERSE_FILE } from './store.js'
 
 // 宇宙在 StarBrain 裡顯示的名稱（手冊本身的標題另外記在 source.title）
-const UNIVERSE_TITLE = '股癌的小宇宙'
+const UNIVERSE_TITLE = '股癌宇宙'
 
 const library = process.argv[2]
 if (!library) {

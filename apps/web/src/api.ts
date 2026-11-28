@@ -52,7 +52,19 @@ export type StarRecord = EntryRecord & {
   kind: RecordKind
 }
 
-export type RecordChanges = { mindset?: string | null; mindsetFrameworks?: string[] }
+export type RecordChanges = {
+  problem?: string
+  awareness?: string | null
+  idea?: string | null
+  mindset?: string | null
+  mindsetFrameworks?: string[]
+  thinking?: string | null
+  viewpoint?: string | null
+  conclusion?: string | null
+  outcome?: Outcome
+  mode?: Mode
+  occurredAt?: string
+}
 
 export type Concept = { id: string; name: string }
 export type StarDetail = Star & { records: StarRecord[]; concepts: Concept[] }
@@ -137,8 +149,11 @@ export type Idea = {
   doneAt: string | null
   source: 'manual' | 'hub'
   sourceRef: string | null
-  // 想法收件匣的主題；null 是未分類
+  // 想法收件匣／資訊停駐站的主題、來源網址與備註
   topic: string | null
+  sourceUrl: string | null
+  sourceTitle: string | null
+  note: string | null
   createdAt: string
   updatedAt: string
 }
@@ -342,12 +357,29 @@ export const saveInbox = (input: { url: string | null; putToken: string | null; 
 export const syncInboxNow = () => request<InboxSyncResult>('POST', '/api/inbox/sync')
 
 export const updateRecord = (id: string, changes: RecordChanges) => request<unknown>('PATCH', `/api/records/${id}`, changes)
+export const deleteRecord = (id: string) => request<void>('DELETE', `/api/records/${id}`)
 
-export const listIdeas =() => request<Idea[]>('GET', '/api/ideas')
-export const createIdea = (input: { text: string; clientRef: string; createdAt: string }) =>
-  request<Idea>('POST', '/api/ideas', input)
-export const updateIdea = (id: string, changes: { text?: string; done?: boolean; topic?: string | null }) =>
-  request<Idea>('PATCH', `/api/ideas/${id}`, changes)
+export const listIdeas = () => request<Idea[]>('GET', '/api/ideas')
+export const createIdea = (input: {
+  text: string
+  clientRef: string
+  createdAt: string
+  topic?: string
+  sourceUrl?: string
+  sourceTitle?: string
+  note?: string
+}) => request<Idea>('POST', '/api/ideas', input)
+export const updateIdea = (
+  id: string,
+  changes: {
+    text?: string
+    done?: boolean
+    topic?: string | null
+    note?: string | null
+    sourceUrl?: string | null
+    sourceTitle?: string | null
+  },
+) => request<Idea>('PATCH', `/api/ideas/${id}`, changes)
 // AI 整理分類：預設只分類還沒有主題的未完成想法，all 為 true 時全部重新分類（會覆蓋手動調整）。
 // remaining 是還沒分到的數量，模型出錯時不改動資料並附上 error
 export const organizeIdeas = (all = false) =>
@@ -372,8 +404,15 @@ export const parseWithAi = (text: string) => request<AiDraft>('POST', '/api/ai/p
 // 匯入 AI 對話：使用者的話整理進節點，AI 的回答摘要成 aiAnswer；還不會寫入資料庫
 export const importChat = (conversation: string) =>
   request<AiDraft>('POST', '/api/ai/import-chat', { conversation, followUp: false })
-export const getFollowUp = (input: { text: string; problem: string; nodes: AiNodes; skip: FollowUpField[]; aiAnswer?: string }) =>
-  request<{ followUp: AiFollowUp | null }>('POST', '/api/ai/follow-up', input)
+export const getFollowUp = (input: {
+  text: string
+  problem: string
+  nodes: AiNodes
+  skip: FollowUpField[]
+  aiAnswer?: string
+  focus?: FollowUpField
+  avoidQuestion?: string
+}) => request<{ followUp: AiFollowUp | null }>('POST', '/api/ai/follow-up', input)
 // 本機服務目前可用的模型；連不上時 models 是空的並附上 error
 export type AiModels = { models: string[]; error?: string }
 export const listAiModels = (provider: AiProviderId) => request<AiModels>('GET', `/api/ai/models?provider=${provider}`)
