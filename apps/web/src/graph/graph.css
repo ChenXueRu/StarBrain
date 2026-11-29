@@ -409,6 +409,25 @@
   color: var(--accent);
 }
 
+/* 選了概念之後的按鈕排成一列：概念頁、比較 */
+.graph__picked {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 104px);
+  left: 50%;
+  display: flex;
+  gap: 6px;
+  max-width: calc(100% - var(--gutter) * 2);
+  transform: translateX(-50%);
+}
+
+.graph__picked .graph__compare {
+  position: static;
+  max-width: none;
+  transform: none;
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
 /* 匯入的宇宙：條目之間的引用很多，虛線不流動、淡一點，免得畫面太亂也比較省電 */
 .graph--universe .graph__edge--link {
   stroke: rgba(196, 160, 255, 0.35);

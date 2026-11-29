@@ -1,6 +1,7 @@
 import type { Outcome } from '../api'
 import { OUTCOME_LABEL, flowSteps } from '../flow'
 import type { FlowSource } from '../flow'
+import { RichText } from './RichText'
 
 type Props = {
   record: FlowSource
@@ -18,7 +19,7 @@ export function Flow({ record, outcome, compact }: Props) {
       {steps.map((step) => (
         <li key={step.key} className="flow__step">
           <span className="flow__label">{step.label}</span>
-          <p className="flow__text">{step.text}</p>
+          <RichText className="flow__text" text={step.text} />
         </li>
       ))}
       {outcome && outcome !== 'unknown' && (

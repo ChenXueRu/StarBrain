@@ -17,6 +17,8 @@ type Props = {
   onOpenStar: (id: string) => void
   // 選了概念之後，可以直接比較它底下的事件（匯入的宇宙沒有）
   onCompareConcept?: (id: string) => void
+  // 打開概念頁：這個概念底下的事依時間排好（匯入的宇宙沒有）
+  onOpenConcept?: (id: string) => void
   // 匯入的宇宙：選了主題之後，可直接打開該主題的條目清單閱讀
   onOpenTopic?: (id: string) => void
   // 匯入的唯讀宇宙：直接畫這份資料，不向伺服器抓我的事件
@@ -88,6 +90,7 @@ export const GraphView = memo(function GraphView({
   selectedStarId,
   onOpenStar,
   onCompareConcept,
+  onOpenConcept,
   onOpenTopic,
   data,
   legend = MY_LEGEND,
@@ -190,8 +193,8 @@ export const GraphView = memo(function GraphView({
     const radius = Math.max(1, distances[distances.length - 1] ?? 1)
     // 全覽時以大部分節點所在的範圍為準，不被少數離得遠的節點縮得太小（那幾顆超出畫面就轉一下或拖曳看）
     const core = Math.max(1, distances[Math.floor((distances.length - 1) * 0.85)] ?? 1)
-    // 星系圖在立體時是平放的圓盤，從比較高的角度往下看，一塊一塊才看得清楚
-    const pitch = graph.regions ? 1.15 : HOME.pitch
+    // 星系圖在立體時是平放、高低錯落的圓盤，斜斜往下看：一塊一塊分得開，也看得出前後上下
+    const pitch = graph.regions ? 0.85 : HOME.pitch
     return { flat, deep, galaxy, clustered: !!graph.regions, pitch, center, radius, core, focal: Math.max(700, radius * 3) }
   }, [graph, spread])
 
@@ -338,7 +341,8 @@ export const GraphView = memo(function GraphView({
     // 一塊一塊的星系例外：全覽要看到整張星系圖，名稱放不下的會自己收起來
     const fitted = fitView(layout.flat.values(), width, usable, padding, layout.clustered ? 0.02 : FAR_K / spread)
     view.current = { ...fitted, y: fitted.y + TOP }
-    const reach = layout.clustered ? layout.radius : layout.core
+    // 一塊一塊的星系以大部分節點的範圍為準再拉近一點，一打開就在星系之間，不會離得遠遠的
+    const reach = layout.clustered ? layout.core * 0.5 : layout.core
     orbit.current = { ...HOME, pitch: layout.pitch, k: clamp((Math.min(width, usable) / 2 - padding) / reach, MIN_K, 1.4) }
     home.current = { flat: view.current.k, orbit: orbit.current.k }
     apply()
@@ -802,10 +806,19 @@ export const GraphView = memo(function GraphView({
               </li>
             ))}
           </ul>
-          {picked && picked.starCount >= 2 && onCompareConcept && (
-            <button type="button" className="chip graph__compare" onClick={() => onCompareConcept(picked.id)}>
-              比較「{picked.name}」的 {picked.starCount} 件事
-            </button>
+          {picked && (onOpenConcept || (picked.starCount >= 2 && onCompareConcept)) && (
+            <div className="graph__picked">
+              {onOpenConcept && (
+                <button type="button" className="chip graph__compare" onClick={() => onOpenConcept(picked.id)}>
+                  看「{picked.name}」的概念頁
+                </button>
+              )}
+              {picked.starCount >= 2 && onCompareConcept && (
+                <button type="button" className="chip graph__compare" onClick={() => onCompareConcept(picked.id)}>
+                  比較 {picked.starCount} 件事
+                </button>
+              )}
+            </div>
           )}
           {picked && onOpenTopic && (
             <button type="button" className="chip graph__compare" onClick={() => onOpenTopic(picked.id)}>

@@ -1,11 +1,13 @@
-import { Check, ChevronDown, ChevronRight, CloudOff, ExternalLink, Pencil, Trash2, X } from 'lucide-react'
+import { Check, ChevronDown, ChevronRight, CloudOff, ExternalLink, Pencil, Pin, PinOff, Trash2, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { deleteIdea, draftAiProfile, finalizeAiProfile, getSettings, organizeIdeas, renameIdeaTopic, saveSettings, updateIdea } from '../api'
+import { deleteIdea, draftAiProfile, finalizeAiProfile, getSettings, organizeIdeas, pinnedFirst, renameIdeaTopic, saveSettings, updateIdea } from '../api'
 import type { Idea } from '../api'
 import { formatSourceLabel, isSafeHttpUrl, shortIdeaDate } from '../ideaUtils'
 import { queuedMessage, sendIdea, useOutbox } from '../outbox'
 import { ConfirmDialog, PromptDialog } from './ConfirmDialog'
+import { IdeaTabs } from './IdeaTabs'
+import { RichText } from './RichText'
 import { ProfileDialog } from './ProfileDialog'
 import type { OutboxItem } from '../outbox'
 
@@ -104,10 +106,12 @@ export function IdeasPanel({ open, onClose, onOpenDock, ideas, onIdeasChanged, o
   if (!open) return null
 
   const openIdeas = ideas.filter((idea) => idea.doneAt === null)
+  // 置頂的固定在最上面一區，不再出現在主題分組裡
+  const pinnedIdeas = pinnedFirst(openIdeas.filter((idea) => idea.pinnedAt !== null))
   const doneIdeas = ideas.filter((idea) => idea.doneAt !== null)
   // 依主題分組：未分類（key 為空字串）排最前面，其餘依各主題最新一則想法的先後（ideas 已是新的在前）
   const byTopic = new Map<string, Idea[]>()
-  for (const idea of openIdeas) byTopic.set(idea.topic ?? '', [...(byTopic.get(idea.topic ?? '') ?? []), idea])
+  for (const idea of openIdeas.filter((item) => item.pinnedAt === null)) byTopic.set(idea.topic ?? '', [...(byTopic.get(idea.topic ?? '') ?? []), idea])
   const topicNames = [...byTopic.keys()].filter((name) => name !== '')
   const groups = [...(byTopic.has('') ? [''] : []), ...topicNames]
   // 沒有任何主題時就是一份單純的清單
@@ -326,7 +330,7 @@ export function IdeasPanel({ open, onClose, onOpenDock, ideas, onIdeasChanged, o
             </>
           ) : (
             <>
-              <p
+              <RichText
                 className={[
                   'idea__text',
                   done && 'idea__text--done',
@@ -334,9 +338,8 @@ export function IdeasPanel({ open, onClose, onOpenDock, ideas, onIdeasChanged, o
                 ]
                   .filter(Boolean)
                   .join(' ')}
-              >
-                {idea.text}
-              </p>
+                text={idea.text}
+              />
               {long && (
                 <button className="idea__more" aria-expanded={expanded} onClick={() => toggleExpanded(idea.id)}>
                   {expanded ? '收起' : '顯示全文'}
@@ -359,6 +362,16 @@ export function IdeasPanel({ open, onClose, onOpenDock, ideas, onIdeasChanged, o
           )}
         </div>
         {!editing && <span className="idea__date">{shortIdeaDate(idea.createdAt)}</span>}
+        {!done && !editing && (
+          <button
+            className={idea.pinnedAt ? 'icon-button idea__pin is-on' : 'icon-button idea__pin'}
+            aria-label={idea.pinnedAt ? `取消置頂「${label(idea.text)}」` : `置頂「${label(idea.text)}」`}
+            aria-pressed={idea.pinnedAt !== null}
+            onClick={() => void run(() => updateIdea(idea.id, { pinned: idea.pinnedAt === null }))}
+          >
+            {idea.pinnedAt ? <PinOff size={16} /> : <Pin size={16} />}
+          </button>
+        )}
         {!done && !editing && (
           <button className="icon-button" aria-label={`編輯「${label(idea.text)}」`} onClick={() => startEdit(idea)}>
             <Pencil size={16} />
@@ -463,13 +476,9 @@ export function IdeasPanel({ open, onClose, onOpenDock, ideas, onIdeasChanged, o
     <div className="overlay" onClick={onClose}>
       <aside className="panel" role="dialog" aria-label="想法收件匣" onClick={(e) => e.stopPropagation()}>
         <header className="panel__header">
-          <h2>想法收件匣</h2>
+          <h2>想法</h2>
           <div className="panel__header-actions">
-            {onOpenDock && (
-              <button type="button" className="button idea-dock-link" onClick={onOpenDock}>
-                停駐站
-              </button>
-            )}
+            {onOpenDock && <IdeaTabs current="ideas" onSwitch={onOpenDock} />}
             <button className="icon-button" aria-label="關閉" onClick={onClose}>
               <X size={20} />
             </button>
@@ -511,7 +520,19 @@ export function IdeasPanel({ open, onClose, onOpenDock, ideas, onIdeasChanged, o
             onCancel={() => setProfile(null)}
           />
         )}
-        {classified ? groups.map(renderGroup) : <ul className="idea-list">{openIdeas.map(renderRow)}</ul>}
+        {pinnedIdeas.length > 0 && (
+          <section className="idea-topic idea-topic--pinned">
+            <header className="idea-topic__head">
+              <span className="idea-topic__toggle">
+                <Pin size={14} />
+                <span className="idea-topic__name">置頂</span>
+                <span className="idea-topic__count">{pinnedIdeas.length}</span>
+              </span>
+            </header>
+            <ul className="idea-list">{pinnedIdeas.map(renderRow)}</ul>
+          </section>
+        )}
+        {classified ? groups.map(renderGroup) : <ul className="idea-list">{openIdeas.filter((idea) => idea.pinnedAt === null).map(renderRow)}</ul>}
 
         {doneIdeas.length > 0 && (
           <section className="idea-done">

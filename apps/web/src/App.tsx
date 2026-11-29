@@ -1,7 +1,8 @@
-import { BookOpen, CalendarClock, ChartNoAxesColumn, CloudOff, Columns3, Inbox, Lightbulb, Search, Settings } from 'lucide-react'
+import { BookOpen, CalendarClock, ChartNoAxesColumn, CloudOff, Columns3, Lightbulb, Search, Settings } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import {
   getAiConfig,
+  getChecks,
   getInbox,
   getUniverse,
   isShowingCache,
@@ -14,11 +15,13 @@ import {
 } from './api'
 import type { EntryResult, Idea, Universe, UniverseSummary } from './api'
 import { ComparePanel } from './components/ComparePanel'
+import { ConceptPanel } from './components/ConceptPanel'
 import type { CompareSource } from './components/ComparePanel'
 import { Composer } from './components/Composer'
 import { DockPanel } from './components/DockPanel'
 import { GraphView } from './components/GraphView'
 import type { IdeaSeed, ImportSeed } from './components/Composer'
+import { lastIdeaTab, rememberIdeaTab } from './components/IdeaTabs'
 import { IdeasPanel } from './components/IdeasPanel'
 import { formatIdeasForOrganize } from './ideaUtils'
 
@@ -71,6 +74,8 @@ export function App() {
   const [starRecordId, setStarRecordId] = useState<string | null>(null)
   // 正在並排對比相似事件的那件事
   const [compare, setCompare] = useState<CompareSource | null>(null)
+  // 概念頁：這個概念底下的事依時間排好
+  const [conceptPageId, setConceptPageId] = useState<string | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
   const toastTimer = useRef<number>(undefined)
   // 多宇宙：我的宇宙（可以記錄）與匯入的唯讀宇宙（例如推理手冊）
@@ -276,6 +281,7 @@ export function App() {
   }, [])
 
   const openPanel = (panel: 'ideas' | 'dock' | 'settings' | 'review' | 'timeline' | 'search') => {
+    if (panel === 'ideas' || panel === 'dock') rememberIdeaTab(panel)
     setTimelineOpen(panel === 'timeline')
     setSearchOpen(panel === 'search')
     setIdeasOpen(panel === 'ideas')
@@ -354,6 +360,17 @@ export function App() {
   }
 
   const refreshStars = useCallback(() => setRefreshKey((key) => key + 1), [])
+
+  // 到期該回頭檢查的判斷有幾個：顯示在「回顧」按鈕上
+  const [dueChecks, setDueChecks] = useState(0)
+  const reloadChecks = useCallback(() => {
+    getChecks()
+      .then((checks) => setDueChecks(checks.due.length))
+      .catch(() => {})
+  }, [])
+  useEffect(() => {
+    if (status === 'online') reloadChecks()
+  }, [status, refreshKey, reloadChecks])
 
   const queue = useOutbox()
 
@@ -456,13 +473,14 @@ export function App() {
     setCompare({ historyStarId: id })
   }, [])
   const compareConcept = useCallback((id: string) => setCompare({ conceptId: id }), [])
+  const compareStars = useCallback((starIds: string[]) => setCompare({ starIds }), [])
 
   const openIdeaCount = ideas.filter((idea) => idea.doneAt === null).length
 
   return (
     <div className="app">
       {!inUniverse && (
-        <GraphView key={MINE} refreshKey={refreshKey} selectedStarId={starId} onOpenStar={openStar} onCompareConcept={compareConcept} />
+        <GraphView key={MINE} refreshKey={refreshKey} selectedStarId={starId} onOpenStar={openStar} onCompareConcept={compareConcept} onOpenConcept={setConceptPageId} />
       )}
       {inUniverse && universeData && (
         <GraphView
@@ -517,24 +535,29 @@ export function App() {
               <button className="icon-button" aria-label="搜尋事件與判斷" title="搜尋（/ 或 Ctrl+K）" onClick={() => openPanel('search')}>
                 <Search size={20} />
               </button>
-              <span className="topbar__ideas">
-                <button className="icon-button" aria-label="想法收件匣" onClick={() => openPanel('ideas')}>
+              <span className="topbar__badged">
+                <button className="icon-button" aria-label="想法（收件匣與停駐站）" title="想法：收件匣與停駐站" onClick={() => openPanel(lastIdeaTab())}>
                   <Lightbulb size={20} />
                 </button>
                 {openIdeaCount > 0 && <span className="badge">{openIdeaCount > 99 ? '99+' : openIdeaCount}</span>}
               </span>
-              <button className="icon-button" aria-label="資訊停駐站" title="資訊停駐站" onClick={() => openPanel('dock')}>
-                <Inbox size={20} />
-              </button>
               <button className="icon-button" aria-label="時間線" onClick={() => openPanel('timeline')}>
                 <CalendarClock size={20} />
               </button>
               <button className="icon-button" aria-label="思維決策比較" title="思維決策比較" onClick={() => setCompare({})}>
                 <Columns3 size={20} />
               </button>
-              <button className="icon-button" aria-label="回顧" onClick={() => openPanel('review')}>
-                <ChartNoAxesColumn size={20} />
-              </button>
+              <span className="topbar__badged">
+                <button
+                  className="icon-button"
+                  aria-label={dueChecks > 0 ? `回顧（${dueChecks} 個判斷到期）` : '回顧'}
+                  title={dueChecks > 0 ? `${dueChecks} 個判斷到期，回頭看看` : '回顧'}
+                  onClick={() => openPanel('review')}
+                >
+                  <ChartNoAxesColumn size={20} />
+                </button>
+                {dueChecks > 0 && <span className="badge badge--due">{dueChecks > 99 ? '99+' : dueChecks}</span>}
+              </span>
             </>
           )}
           <button className="icon-button" aria-label="設定" onClick={() => openPanel('settings')}>
@@ -622,17 +645,18 @@ export function App() {
       <DockPanel
         open={dockOpen}
         onClose={closeDock}
+        onOpenInbox={() => openPanel('ideas')}
         ideas={ideas}
         onIdeasChanged={reloadIdeas}
         aiEnabled={aiEnabled}
         onOrganize={organizeFromIdeas}
       />
 
-      <SearchPanel open={searchOpen} onClose={closeSearch} onOpenStar={openStar} refreshKey={refreshKey} />
+      <SearchPanel open={searchOpen} onClose={closeSearch} onOpenStar={openStar} onCompare={compareStars} refreshKey={refreshKey} />
 
       <TimelinePanel open={timelineOpen} onClose={closeTimeline} onOpenStar={openStar} refreshKey={refreshKey} />
 
-      <ReviewPanel open={reviewOpen} onClose={closeReview} onOpenStar={openStar} refreshKey={refreshKey} aiEnabled={aiEnabled} />
+      <ReviewPanel open={reviewOpen} onClose={closeReview} onOpenStar={openStar} refreshKey={refreshKey} aiEnabled={aiEnabled} onChecksChanged={reloadChecks} />
 
 
       <SettingsPanel
@@ -640,7 +664,19 @@ export function App() {
         onClose={() => setSettingsOpen(false)}
         onAiChanged={reloadAiConfig}
         onDataReplaced={onDataReplaced}
+        onStructureChanged={refreshStars}
       />
+
+      {conceptPageId && !inUniverse && (
+        <ConceptPanel
+          conceptId={conceptPageId}
+          onClose={() => setConceptPageId(null)}
+          onOpenStar={openStar}
+          onCompare={compareConcept}
+          aiEnabled={aiEnabled}
+          refreshKey={refreshKey}
+        />
+      )}
 
       {compare && (
         <ComparePanel

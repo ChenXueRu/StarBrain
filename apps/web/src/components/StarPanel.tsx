@@ -8,6 +8,7 @@ import { knownStar, takeStarDetail } from '../starCache'
 import { formatDateTime, KIND_LABEL } from '../starUtils'
 import { ConfirmDialog } from './ConfirmDialog'
 import { Flow } from './Flow'
+import { TrackBlock, VERDICT_LABEL, isDue } from './TrackBlock'
 
 type Props = {
   starId: string
@@ -129,6 +130,11 @@ function RecordItem({ record, selected, onSelect, onSaveRecord, onDeleteRecord }
         <span className="record__date">{formatDateTime(record.occurredAt)}</span>
         <span className={`compare__outcome compare__outcome--${record.outcome}`}>{OUTCOME_LABEL[record.outcome]}</span>
         <span className={`record__kind record__kind--${record.kind}`}>{KIND_LABEL[record.kind]}</span>
+        {record.verdict !== null ? (
+          <span className={`track__badge track__badge--${record.verdict}`}>{VERDICT_LABEL[record.verdict]}</span>
+        ) : (
+          record.checkAt !== null && <span className={isDue(record) ? 'track__badge track__badge--due' : 'track__badge'}>{isDue(record) ? '到期' : '追蹤中'}</span>
+        )}
       </div>
       <button type="button" className="record__select" aria-pressed={selected} onClick={onSelect}>
         {record.problem}
@@ -203,6 +209,7 @@ function RecordItem({ record, selected, onSelect, onSaveRecord, onDeleteRecord }
                 <Trash2 size={13} /> 刪除
               </button>
             </div>
+            <TrackBlock tracking={record} outcome={record.outcome} onSave={onSaveRecord} />
             {error && <p className="form-error">{error}</p>}
           </div>
         )

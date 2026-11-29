@@ -34,9 +34,21 @@ export const recordFields = {
   outcome: z.enum(['success', 'failure', 'unknown']).optional(),
   mode: z.enum(['active', 'background']).optional(),
   source: z.enum(['manual', 'ai']).optional(),
+  // 追蹤判斷（版本 10 起才有；舊備份沒有，等同沒有追蹤）
+  confidence: z.number().int().min(0).max(100).nullable().optional(),
+  checkAt: isoDate.nullable().optional(),
+  verdict: z.enum(['right', 'wrong', 'unsure']).nullable().optional(),
+  verdictNote: z.string().trim().max(1000).nullable().optional(),
+  verdictAt: isoDate.nullable().optional(),
 }
 const createSchema = z.strictObject(recordFields)
 const updateSchema = z.strictObject(recordFields).partial()
+
+// 改了判定卻沒帶判定時間：有判定就記下現在，清掉判定就一起清掉
+function stampVerdict<T extends { verdict?: string | null; verdictAt?: string | null }>(body: T): T {
+  if (body.verdict === undefined || body.verdictAt !== undefined) return body
+  return { ...body, verdictAt: body.verdict === null ? null : now() }
+}
 const listQuery = z.strictObject({ starId: z.string().optional(), from: isoDate.optional(), to: isoDate.optional() })
 
 export function recordsRoutes(db: DatabaseSync) {
@@ -63,7 +75,7 @@ export function recordsRoutes(db: DatabaseSync) {
   })
 
   app.post('/', async (c) => {
-    const body = await parseBody(c, createSchema)
+    const body = stampVerdict(await parseBody(c, createSchema))
     requireRef(db, 'stars', body.starId, '星體')
     const id = randomUUID()
     const time = now()
@@ -76,7 +88,7 @@ export function recordsRoutes(db: DatabaseSync) {
   app.patch('/:id', async (c) => {
     const id = c.req.param('id')
     getRow(db, 'records', id)
-    const body = await parseBody(c, updateSchema)
+    const body = stampVerdict(await parseBody(c, updateSchema))
     if (body.starId !== undefined) requireRef(db, 'stars', body.starId, '星體')
     updateRow(db, 'records', id, body)
     return c.json(toJson(getRow(db, 'records', id)))

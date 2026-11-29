@@ -14,6 +14,7 @@ export function rememberStars(stars: Star[]) {
 }
 
 export const knownStar = (id: string): Star | undefined => knownStars.get(id)
+export const allKnownStars = (): Star[] => [...knownStars.values()]
 
 // 開始抓（同一顆星重複呼叫只會有一次請求）；失敗就丟掉，面板自己會再抓
 export function prefetchStar(id: string, now = Date.now()) {

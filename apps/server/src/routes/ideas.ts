@@ -41,6 +41,8 @@ export const ideaFields = {
   sourceUrl: z.string().max(SOURCE_URL_MAX).nullable().optional(),
   sourceTitle: z.string().max(SOURCE_TITLE_MAX).nullable().optional(),
   note: z.string().max(NOTE_MAX).nullable().optional(),
+  // 版本 11 起才有；舊備份沒有，等同沒置頂
+  pinnedAt: isoDate.nullable().optional(),
 }
 
 const text = z.string().trim().min(1).max(5000)
@@ -91,6 +93,7 @@ const createSchema = z.strictObject({
 const updateSchema = z.strictObject({
   text: text.optional(),
   done: z.boolean().optional(),
+  pinned: z.boolean().optional(),
   topic: topicInput,
   sourceUrl: sourceUrlInput,
   sourceTitle: sourceTitleInput,
@@ -219,11 +222,14 @@ export function ideasRoutes(db: DatabaseSync, deps: AiDeps = {}) {
   app.patch('/:id', async (c) => {
     const id = c.req.param('id')
     const current = getRow(db, 'ideas', id)
-    const { text, done, topic, sourceUrl, sourceTitle, note } = await parseBody(c, updateSchema)
+    const { text, done, pinned, topic, sourceUrl, sourceTitle, note } = await parseBody(c, updateSchema)
     let doneAt: string | null | undefined
     if (done === true && current.done_at == null) doneAt = now()
     else if (done === false && current.done_at != null) doneAt = null
-    updateRow(db, 'ideas', id, { text, doneAt, topic, sourceUrl, sourceTitle, note })
+    let pinnedAt: string | null | undefined
+    if (pinned === true && current.pinned_at == null) pinnedAt = now()
+    else if (pinned === false && current.pinned_at != null) pinnedAt = null
+    updateRow(db, 'ideas', id, { text, doneAt, pinnedAt, topic, sourceUrl, sourceTitle, note })
     return c.json(toJson(getRow(db, 'ideas', id)))
   })
 

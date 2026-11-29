@@ -1602,6 +1602,29 @@ describe('星系歸類規則', () => {
     assert.equal((await call('POST', '/api/ai/concepts/nope')).status, 404)
   })
 
+  test('concept-summary：概念底下的紀錄由舊到新交給 AI，含事後判定；不存在 404、沒紀錄或沒啟用 AI 400', async () => {
+    const { answers, sent, call, useOllama } = setupAnswers()
+    const a = (await call('POST', '/api/entries', { problem: '看好記憶體', viewpoint: '明年缺貨', occurredAt: '2026-01-01T00:00:00.000Z' })).body
+    const b = (await call('POST', '/api/entries', { problem: '記憶體報價轉弱', viewpoint: '先減碼', occurredAt: '2026-06-01T00:00:00.000Z' })).body
+    await call('PUT', `/api/graph/stars/${a.star.id}/concepts`, { names: ['記憶體週期'] })
+    await call('PUT', `/api/graph/stars/${b.star.id}/concepts`, { names: ['記憶體週期'] })
+    await call('PATCH', `/api/records/${a.record.id}`, { verdict: 'right' })
+    const concept = (await call('GET', '/api/graph')).body.concepts[0]
+    assert.equal((await call('POST', `/api/ai/concept-summary/${concept.id}`)).status, 400)
+    await useOllama()
+
+    answers.push({ summary: ' 你看記憶體會先看報價 ', evolution: 'y'.repeat(500) })
+    const res = await call('POST', `/api/ai/concept-summary/${concept.id}`)
+    assert.equal(res.status, 200)
+    assert.equal(res.body.summary, '你看記憶體會先看報價')
+    assert.equal(Array.from(res.body.evolution as string).length, 201)
+    const prompt = promptOf(sent[0])
+    assert.ok(prompt.includes('概念：記憶體週期'))
+    assert.ok(prompt.indexOf('看好記憶體') < prompt.indexOf('記憶體報價轉弱'), '由舊到新')
+    assert.ok(prompt.includes('判斷：明年缺貨｜結果：還不知道｜事後判定：猜對了') || prompt.includes('事後判定：猜對了'))
+    assert.equal((await call('POST', '/api/ai/concept-summary/nope')).status, 404)
+  })
+
   test('compare：把每件事最新的紀錄與結果交給 AI，回傳三句話；不到兩件有紀錄、沒啟用 AI 都是 400', async () => {
     const { answers, sent, call, useOllama } = setupAnswers()
     const a = (await call('POST', '/api/entries', { problem: '報告被退回', idea: '他沒看懂', conclusion: '改版後通過', outcome: 'success' })).body.star
@@ -1718,6 +1741,63 @@ describe('星系歸類規則', () => {
       { kind: 'moveGroup', groupId: elec.id, name: '電氣維修', level: 1, toParentId: repair.id, newParentName: null, newParentParentId: null, reason: '已有同名星系團' },
       { kind: 'moveGroup', groupId: vac.id, name: '吸塵器', level: 1, toParentId: null, newParentName: '家電', newParentParentId: top2.id, reason: '沒有合適的星系團' },
     ])
+  })
+
+  test('tidy-concepts：合併、改名、補上、拿掉概念；id 經過驗證，無變動與衝突的丟掉，不寫入資料', async () => {
+    const { answers, sent, call, useOllama } = setupAnswers()
+    assert.equal((await call('POST', '/api/ai/tidy-concepts')).status, 400)
+    await useOllama()
+    assert.deepEqual((await call('POST', '/api/ai/tidy-concepts')).body, { suggestions: [] })
+    assert.equal(sent.length, 0, '沒有事件時不呼叫模型')
+
+    const a = (await call('POST', '/api/entries', { problem: '報告拖到最後一天', topic: '報告拖延' })).body.star
+    const b = (await call('POST', '/api/entries', { problem: '健身一直沒開始', topic: '健身', conclusion: '先排固定時間' })).body.star
+    await call('PUT', `/api/graph/stars/${a.id}/concepts`, { names: ['拖延', '天氣'] })
+    await call('PUT', `/api/graph/stars/${b.id}/concepts`, { names: ['拖延症'] })
+    const concepts = (await call('GET', '/api/graph')).body.concepts as Json[]
+    const id = (name: string) => concepts.find((c) => c.name === name)!.id as string
+
+    answers.push({
+      merges: [
+        { fromId: id('拖延症'), toId: id('拖延'), reason: '意思相同' },
+        { fromId: id('拖延'), toId: id('天氣'), reason: '已經在合併裡' },
+        { fromId: id('天氣'), toId: id('天氣'), reason: '自己合自己' },
+        { fromId: 'nope', toId: id('天氣'), reason: '假的' },
+      ],
+      renames: [
+        { conceptId: id('天氣'), name: ' 天氣影響 ', reason: '更清楚' },
+        { conceptId: id('拖延'), name: '延遲', reason: '已經在合併裡' },
+        { conceptId: 'nope', name: 'x', reason: '假的' },
+      ],
+      adds: [
+        { starId: b.id, name: '習慣養成', reason: '和習慣有關' },
+        { starId: b.id, name: '習慣養成', reason: '重複' },
+        { starId: a.id, name: '習慣養成', reason: '新名稱串起兩件事' },
+        { starId: b.id, name: '只有一件', reason: '新名稱只串一件，丟掉' },
+        { starId: b.id, name: '天氣', reason: '既有概念' },
+        { starId: a.id, name: '拖延', reason: '已經有了' },
+        { starId: 'nope', name: 'x', reason: '假的' },
+      ],
+      removes: [
+        { starId: a.id, conceptId: id('天氣'), reason: '和報告無關' },
+        { starId: b.id, conceptId: id('天氣'), reason: '本來就沒有' },
+      ],
+    })
+    const res = await call('POST', '/api/ai/tidy-concepts')
+    assert.equal(res.status, 200)
+    assert.deepEqual(res.body.suggestions, [
+      { kind: 'mergeConcept', fromId: id('拖延症'), fromName: '拖延症', toId: id('拖延'), toName: '拖延', reason: '意思相同' },
+      { kind: 'renameConcept', conceptId: id('天氣'), from: '天氣', name: '天氣影響', reason: '更清楚' },
+      { kind: 'addConcept', starId: b.id, topic: '健身', name: '習慣養成', reason: '和習慣有關' },
+      { kind: 'addConcept', starId: a.id, topic: '報告拖延', name: '習慣養成', reason: '新名稱串起兩件事' },
+      { kind: 'addConcept', starId: b.id, topic: '健身', name: '天氣', reason: '既有概念' },
+      { kind: 'removeConcept', starId: a.id, topic: '報告拖延', conceptId: id('天氣'), name: '天氣', reason: '和報告無關' },
+    ])
+    const prompt = promptOf(sent[0])
+    assert.ok(prompt.includes(`${a.id}｜報告拖延｜概念：天氣、拖延`) || prompt.includes(`${a.id}｜報告拖延｜概念：拖延、天氣`))
+    assert.ok(prompt.includes('先排固定時間'))
+    // 沒有寫入任何資料
+    assert.equal((await call('GET', '/api/graph')).body.concepts.length, 3)
   })
 
   test('tidy：沒有星體與星系時不呼叫模型；沒啟用 AI 400', async () => {

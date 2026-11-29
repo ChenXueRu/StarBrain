@@ -5,6 +5,8 @@ import {
   CloudOff,
   ExternalLink,
   Pencil,
+  Pin,
+  PinOff,
   RefreshCw,
   Search,
   Sparkles,
@@ -13,13 +15,15 @@ import {
 } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import { deleteIdea, draftAiProfile, finalizeAiProfile, getSettings, organizeIdeas, saveSettings, updateIdea } from '../api'
+import { deleteIdea, draftAiProfile, finalizeAiProfile, getSettings, organizeIdeas, pinnedFirst, saveSettings, updateIdea } from '../api'
 import type { Idea } from '../api'
 import { formatSourceLabel, isSafeHttpUrl, shortIdeaDate } from '../ideaUtils'
 import { queuedMessage, sendIdea, useOutbox } from '../outbox'
 import type { OutboxItem } from '../outbox'
 import { ConfirmDialog, PromptDialog } from './ConfirmDialog'
+import { IdeaTabs } from './IdeaTabs'
 import { ProfileDialog } from './ProfileDialog'
+import { RichText } from './RichText'
 
 type QueuedIdea = Extract<OutboxItem, { kind: 'idea' }>
 type StatusFilter = 'open' | 'done'
@@ -32,6 +36,8 @@ type Props = {
   onIdeasChanged: () => Promise<void>
   onOrganize: (ideas: Idea[]) => void
   aiEnabled: boolean
+  // 切到想法收件匣
+  onOpenInbox?: () => void
 }
 
 const LONG_TEXT = 160
@@ -58,7 +64,7 @@ const matchesSource = (idea: Idea, sourceFilter: SourceFilter) => {
 }
 
 // 資訊停駐站：寬版置中工作區，集中管理網頁摘錄、Aru 匯入與手記靈感
-export function DockPanel({ open, onClose, ideas, onIdeasChanged, onOrganize, aiEnabled }: Props) {
+export function DockPanel({ open, onClose, ideas, onIdeasChanged, onOrganize, aiEnabled, onOpenInbox }: Props) {
   const [draftText, setDraftText] = useState('')
   const [metaOpen, setMetaOpen] = useState(false)
   const [draftUrl, setDraftUrl] = useState('')
@@ -178,7 +184,7 @@ export function DockPanel({ open, onClose, ideas, onIdeasChanged, onOrganize, ai
 
   const filteredIdeas = useMemo(() => {
     const trimmed = query.trim()
-    return statusIdeas.filter((idea) => {
+    return pinnedFirst(statusIdeas).filter((idea) => {
       if (!matchesSource(idea, sourceFilter)) return false
       if (topicFilter === UNSORTED_KEY && idea.topic !== null) return false
       if (topicFilter !== 'all' && topicFilter !== UNSORTED_KEY && idea.topic !== topicFilter) return false
@@ -448,7 +454,7 @@ export function DockPanel({ open, onClose, ideas, onIdeasChanged, onOrganize, ai
     return (
       <article
         key={idea.id}
-        className={['dock-card', selected && 'dock-card--selected', done && 'dock-card--done'].filter(Boolean).join(' ')}
+        className={['dock-card', selected && 'dock-card--selected', done && 'dock-card--done', idea.pinnedAt && !done && 'dock-card--pinned'].filter(Boolean).join(' ')}
       >
         <header className="dock-card__head">
           <label className="dock-card__check">
@@ -477,6 +483,17 @@ export function DockPanel({ open, onClose, ideas, onIdeasChanged, onOrganize, ai
             <option value={NEW_TOPIC}>＋ 新主題…</option>
           </select>
           <span className="dock-card__date">{shortIdeaDate(idea.createdAt)}</span>
+          {!done && (
+            <button
+              type="button"
+              className={idea.pinnedAt ? 'icon-button dock-card__pin is-on' : 'icon-button dock-card__pin'}
+              aria-label={idea.pinnedAt ? `取消置頂「${shortTitle(idea.text)}」` : `置頂「${shortTitle(idea.text)}」`}
+              aria-pressed={idea.pinnedAt !== null}
+              onClick={() => void run(() => updateIdea(idea.id, { pinned: idea.pinnedAt === null }))}
+            >
+              {idea.pinnedAt ? <PinOff size={15} /> : <Pin size={15} />}
+            </button>
+          )}
         </header>
 
         {editing ? (
@@ -518,9 +535,7 @@ export function DockPanel({ open, onClose, ideas, onIdeasChanged, onOrganize, ai
           </div>
         ) : (
           <>
-            <p className={['dock-card__text', long && !expanded && 'dock-card__text--clamp'].filter(Boolean).join(' ')}>
-              {idea.text}
-            </p>
+            <RichText className={['dock-card__text', long && !expanded && 'dock-card__text--clamp'].filter(Boolean).join(' ')} text={idea.text} />
             {long && (
               <button type="button" className="idea__more" aria-expanded={expanded} onClick={() => toggleExpand(idea.id)}>
                 {expanded ? '收起' : '顯示全文'}
@@ -633,6 +648,7 @@ export function DockPanel({ open, onClose, ideas, onIdeasChanged, onOrganize, ai
         <header className="panel__header dock__header">
           <div className="dock__title-group">
             <h2>資訊停駐站</h2>
+            {onOpenInbox && <IdeaTabs current="dock" onSwitch={onOpenInbox} />}
             <p className="dock__summary">
               停駐中 {openIdeas.length} 則 · 網頁摘錄 {webClipCount} 則
             </p>

@@ -1,11 +1,164 @@
 import { X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { askUniverse, getReview, getWeeklyReview } from '../api'
-import type { Review, WeeklyReview } from '../api'
+import { askUniverse, getChecks, getGraph, getReview, getWeeklyReview, listRecords, updateRecord } from '../api'
+import type { Checks, Review, StarRecord, WeeklyReview } from '../api'
+import { ReadCard } from './ReadCard'
+import { TrackBlock } from './TrackBlock'
 
 type Props = {
   open: boolean; onClose: () => void; onOpenStar: (id: string, recordId?: string) => void
   refreshKey: number; aiEnabled: boolean
+  // 判定或延後了某個追蹤中的判斷：App 更新到期的數字
+  onChecksChanged: () => void
+}
+
+// 舊事重現：每天固定挑一筆一個月以前的紀錄（同一天打開都是同一筆），提醒自己回頭看
+const RESURFACE_DAYS = 30
+function ResurfaceSection({ onOpenStar }: { onOpenStar: (id: string, recordId?: string) => void }) {
+  const [picked, setPicked] = useState<{ record: Omit<StarRecord, 'kind'>; topic: string } | null | undefined>(undefined)
+  useEffect(() => {
+    let active = true
+    const before = new Date(Date.now() - RESURFACE_DAYS * 86_400_000).toISOString()
+    Promise.all([listRecords({ to: before }), getGraph()])
+      .then(([records, graph]) => {
+        if (!active) return
+        if (records.length === 0) return setPicked(null)
+        const today = Math.floor((Date.now() - new Date().getTimezoneOffset() * 60_000) / 86_400_000)
+        const record = records[today % records.length]
+        setPicked({ record, topic: graph.stars.find((star) => star.id === record.starId)?.topic ?? '（事件已刪除）' })
+      })
+      .catch(() => active && setPicked(null))
+    return () => {
+      active = false
+    }
+  }, [])
+  if (picked === undefined) return null
+  return (
+    <section className="review__section">
+      <h3>舊事重現</h3>
+      {picked === null ? (
+        <p className="panel__hint">記滿一個月以後，這裡每天會挑一筆以前的紀錄讓你回頭看。</p>
+      ) : (
+        <>
+          <p className="panel__hint">今天挑的是這一筆；現在回頭看，判斷還成立嗎？</p>
+          <ReadCard record={picked.record} topic={picked.topic} onOpen={() => onOpenStar(picked.record.starId, picked.record.id)} />
+        </>
+      )}
+    </section>
+  )
+}
+
+const percent = (part: number, total: number) => (total ? Math.round((part / total) * 100) : 0)
+
+// 追蹤的判斷：到期的逐一判定；之後要檢查的列出日期；累積的判定依信心分組，看自己準不準
+function ChecksSection({ onOpenStar, onChanged }: { onOpenStar: (id: string, recordId?: string) => void; onChanged: () => void }) {
+  const [checks, setChecks] = useState<Checks | null>(null)
+  const [error, setError] = useState('')
+  const load = () =>
+    getChecks()
+      .then(setChecks)
+      .catch((err: unknown) => setError(err instanceof Error ? err.message : '無法載入追蹤的判斷'))
+  useEffect(() => {
+    void load()
+  }, [])
+  if (error) return <p className="form-error" role="alert">{error}</p>
+  if (!checks) return null
+  const judged = checks.total.right + checks.total.wrong
+  return (
+    <section className="review__section">
+      <h3>追蹤的判斷</h3>
+      {checks.due.length === 0 && checks.tracking === 0 && judged + checks.total.unsure === 0 && (
+        <p className="panel__hint">還沒有追蹤中的判斷。打開一件事、選一筆紀錄，按「追蹤這個判斷」設定信心與回來檢查的時間。</p>
+      )}
+      {checks.due.length > 0 && <h4>到期了 · {checks.due.length}</h4>}
+      <ul className="review__list">
+        {checks.due.map((item) => (
+          <li key={item.recordId} className="review__check">
+            <button className="review__item" onClick={() => onOpenStar(item.starId, item.recordId)}>
+              <strong>{item.topic}</strong>
+              <span>{item.viewpoint ?? item.conclusion ?? item.problem}</span>
+            </button>
+            <TrackBlock
+              tracking={item}
+              outcome={item.outcome}
+              onSave={async (changes) => {
+                await updateRecord(item.recordId, changes)
+                await load()
+                onChanged()
+              }}
+            />
+          </li>
+        ))}
+      </ul>
+      {checks.stale.length > 0 && (
+        <>
+          <h4>超過 14 天還沒有結論</h4>
+          <p className="panel__hint">這幾筆還不知道結果，也沒設追蹤；有結果了就打開標上，還要等的話就設個回來檢查的時間。</p>
+          <ul className="review__list">
+            {checks.stale.map((item) => (
+              <li key={item.recordId} className="review__check">
+                <button className="review__item" onClick={() => onOpenStar(item.starId, item.recordId)}>
+                  <strong>{item.topic}</strong>
+                  <span>{new Date(item.occurredAt).toLocaleDateString('zh-TW')}</span>
+                  <span>{item.viewpoint ?? item.conclusion ?? item.problem}</span>
+                </button>
+                <TrackBlock
+                  tracking={item}
+                  onSave={async (changes) => {
+                    await updateRecord(item.recordId, changes)
+                    await load()
+                    onChanged()
+                  }}
+                />
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {checks.upcoming.length > 0 && (
+        <>
+          <h4>之後要檢查 · {checks.tracking - checks.due.length}</h4>
+          <ul className="review__list">
+            {checks.upcoming.map((item) => (
+              <li key={item.recordId}>
+                <button className="review__item" onClick={() => onOpenStar(item.starId, item.recordId)}>
+                  <strong>{item.topic}</strong>
+                  <span>
+                    {new Date(item.checkAt).toLocaleDateString('zh-TW')} 檢查{item.confidence !== null ? ` · 信心 ${item.confidence}%` : ''}
+                  </span>
+                  <span>{item.viewpoint ?? item.conclusion ?? item.problem}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {judged + checks.total.unsure > 0 && (
+        <>
+          <h4>準不準</h4>
+          <p>
+            判定 {judged + checks.total.unsure} 次：猜對 {checks.total.right}、猜錯 {checks.total.wrong}、說不準 {checks.total.unsure}
+            {judged > 0 && `；扣掉說不準，猜對 ${percent(checks.total.right, judged)}%`}
+          </p>
+          <p className="panel__hint">信心和實際猜對的比例越接近，代表你對自己有多少把握估得越準。</p>
+          <ul className="calibration">
+            {checks.buckets.map((bucket) => {
+              const count = bucket.right + bucket.wrong
+              return (
+                <li key={bucket.label}>
+                  <span className="calibration__label">信心 {bucket.label}</span>
+                  <span className="calibration__bar" role="img" aria-label={`猜對 ${bucket.right} 次，猜錯 ${bucket.wrong} 次`}>
+                    <span className="calibration__right" style={{ width: `${percent(bucket.right, count)}%` }} />
+                  </span>
+                  <span className="calibration__value">{count ? `${percent(bucket.right, count)}%` : '—'}（{count} 次）</span>
+                </li>
+              )
+            })}
+          </ul>
+        </>
+      )}
+    </section>
+  )
 }
 const shortDate = (iso: string) => {
   const date = new Date(iso)
@@ -23,7 +176,7 @@ function Ratio({ slow, fast }: { slow: number; fast: number }) {
   </div>
 }
 
-export function ReviewPanel({ open, onClose, onOpenStar, refreshKey, aiEnabled }: Props) {
+export function ReviewPanel({ open, onClose, onOpenStar, refreshKey, aiEnabled, onChecksChanged }: Props) {
   const [days, setDays] = useState(30)
   const [review, setReview] = useState<Review | null>(null)
   const [weekly, setWeekly] = useState<WeeklyReview | null>(null)
@@ -89,6 +242,8 @@ export function ReviewPanel({ open, onClose, onOpenStar, refreshKey, aiEnabled }
         <h2>回顧</h2>
         <button className="icon-button" aria-label="關閉" onClick={onClose}><X size={20} /></button>
       </header>
+      <ChecksSection onOpenStar={openStar} onChanged={onChecksChanged} />
+      <ResurfaceSection onOpenStar={openStar} />
       <section className="review__section review__weekly">
         <h3>本週</h3>
         <p className="panel__hint">最近 7 天，與前 7 天比較</p>

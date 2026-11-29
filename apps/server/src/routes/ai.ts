@@ -18,6 +18,8 @@ import {
   importConversation,
   parseDraft,
   suggestConcepts,
+  summarizeConcept,
+  tidyConcepts,
   tidyUniverse,
 } from '../ai/features.js'
 import { createProvider, listModels } from '../ai/providers.js'
@@ -117,6 +119,9 @@ export function aiRoutes(db: DatabaseSync, deps: AiDeps = {}) {
   // 請 AI 替星體標上概念（直接寫入，保留原有的），回傳星體目前的概念
   app.post('/concepts/:id', async (c) => c.json(await suggestConcepts(db, provider(), c.req.param('id'))))
 
+  // 概念頁：請 AI 整理這個概念底下的紀錄，說明反覆出現的看法與想法怎麼變；不寫入資料庫
+  app.post('/concept-summary/:id', async (c) => c.json(await summarizeConcept(db, provider(), c.req.param('id'))))
+
   // 思維決策比較：請 AI 從幾件事最新的紀錄裡找盲區；不寫入資料庫
   app.post('/compare', async (c) => {
     const { starIds } = await parseBody(c, compareSchema)
@@ -125,6 +130,9 @@ export function aiRoutes(db: DatabaseSync, deps: AiDeps = {}) {
 
   // 整理宇宙：回傳調整建議，由使用者逐項套用；不寫入資料庫
   app.post('/tidy', async (c) => c.json(await tidyUniverse(db, provider())))
+
+  // 整理我的宇宙（概念）：回傳合併、改名、補上、拿掉概念的建議，由使用者逐項套用；不寫入資料庫
+  app.post('/tidy-concepts', async (c) => c.json(await tidyConcepts(db, provider())))
 
   // 列出本機服務目前有哪些模型；網址只用已儲存的設定。失敗不是錯誤，回空清單加說明
   app.get('/models', async (c) => {

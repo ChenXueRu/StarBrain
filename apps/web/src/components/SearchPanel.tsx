@@ -1,31 +1,46 @@
-import { Search, X } from 'lucide-react'
+import { Columns3, Search, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { getGraph, listRecords } from '../api'
+import { getGraph, getSettings, listRecords, saveSettings } from '../api'
 import type { Graph, StarRecord } from '../api'
 import { OUTCOME_LABEL } from '../flow'
+import { SAVED_VIEW_NAME_MAX, SAVED_VIEWS_KEY, SAVED_VIEWS_MAX, parseSavedViews } from '../savedViews'
+import type { SavedView, SearchFilter } from '../savedViews'
 import { classifyRecord, formatDateTime, KIND_LABEL } from '../starUtils'
 
 type Props = {
   open: boolean
   onClose: () => void
   onOpenStar: (starId: string, recordId?: string) => void
+  // 把篩出來的事件放進思維決策比較
+  onCompare: (starIds: string[]) => void
   refreshKey: number
 }
 
-type Filter = 'all' | 'judged' | 'failure' | 'fastFailure'
+type Filter = SearchFilter
 type RawRecord = Omit<StarRecord, 'kind'>
 
 const FILTERS: { value: Filter; label: string }[] = [
   { value: 'all', label: '全部' },
   { value: 'judged', label: '有判斷／結論' },
+  { value: 'noConclusion', label: '還沒有結論' },
   { value: 'failure', label: '未成功' },
   { value: 'fastFailure', label: '快思考失敗' },
+  { value: 'tracking', label: '追蹤中' },
+  { value: 'due', label: '到期待判定' },
 ]
 
-// 我的宇宙全域快速搜尋：搜主題、概念、起因、判斷、行動與結果，點選直接跳到該筆紀錄
-export function SearchPanel({ open, onClose, onOpenStar, refreshKey }: Props) {
+// 比較一次最多放幾件事（和思維決策比較的上限一致）
+const COMPARE_MAX = 6
+
+// 我的宇宙全域快速搜尋：搜主題、概念、起因、判斷、行動與結果，點選直接跳到該筆紀錄；篩選可以存起來，篩出來的事可以直接比較
+export function SearchPanel({ open, onClose, onOpenStar, onCompare, refreshKey }: Props) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
+  const [conceptId, setConceptId] = useState('')
+  const [views, setViews] = useState<SavedView[]>([])
+  const [naming, setNaming] = useState(false)
+  const [viewName, setViewName] = useState('')
+  const [viewError, setViewError] = useState('')
   const [graph, setGraph] = useState<Graph | null>(null)
   const [records, setRecords] = useState<RawRecord[] | null>(null)
   const [error, setError] = useState('')
@@ -42,6 +57,9 @@ export function SearchPanel({ open, onClose, onOpenStar, refreshKey }: Props) {
         setRecords(r)
       })
       .catch((err: unknown) => active && setError(err instanceof Error ? err.message : '無法載入搜尋資料'))
+    getSettings()
+      .then((settings) => active && setViews(parseSavedViews(settings[SAVED_VIEWS_KEY])))
+      .catch(() => {})
     const timer = window.setTimeout(() => inputRef.current?.focus(), 0)
     return () => {
       active = false
@@ -63,6 +81,7 @@ export function SearchPanel({ open, onClose, onOpenStar, refreshKey }: Props) {
     if (!records || !graph) return []
     const q = query.trim().toLowerCase()
     const terms = q ? q.split(/\s+/).filter(Boolean) : []
+    const now = Date.now()
     return records
       .map((record) => {
         const star = starById.get(record.starId)
@@ -75,6 +94,10 @@ export function SearchPanel({ open, onClose, onOpenStar, refreshKey }: Props) {
         if (filter === 'judged' && !(record.viewpoint?.trim() || record.conclusion?.trim())) return false
         if (filter === 'failure' && record.outcome !== 'failure') return false
         if (filter === 'fastFailure' && !(kind === 'fast' && record.outcome === 'failure')) return false
+        if (filter === 'noConclusion' && record.conclusion?.trim()) return false
+        if (filter === 'tracking' && !(record.checkAt && record.verdict === null)) return false
+        if (filter === 'due' && !(record.checkAt && record.verdict === null && Date.parse(record.checkAt) <= now)) return false
+        if (conceptId && !(starById.get(record.starId)?.conceptIds ?? []).includes(conceptId)) return false
         if (terms.length === 0) return true
         const hay = [
           topic,
@@ -92,11 +115,41 @@ export function SearchPanel({ open, onClose, onOpenStar, refreshKey }: Props) {
         return terms.every((term) => hay.includes(term))
       })
       .sort((a, b) => (a.record.occurredAt < b.record.occurredAt ? 1 : a.record.occurredAt > b.record.occurredAt ? -1 : 0))
-  }, [records, graph, query, filter, starById, conceptById])
+  }, [records, graph, query, filter, conceptId, starById, conceptById])
 
   if (!open) return null
 
   const loading = records === null || graph === null
+  const filtered = query.trim() !== '' || filter !== 'all' || conceptId !== ''
+  // 篩出來的事件（依最新的紀錄排序，同一件事只算一次）
+  const starIds = [...new Set(items.map((item) => item.record.starId))].filter((id) => starById.has(id))
+
+  const persistViews = async (next: SavedView[]) => {
+    setViewError('')
+    try {
+      await saveSettings({ [SAVED_VIEWS_KEY]: next })
+      setViews(next)
+    } catch (err) {
+      setViewError(err instanceof Error ? err.message : '無法儲存篩選')
+    }
+  }
+  const saveView = async () => {
+    const name = viewName.trim().slice(0, SAVED_VIEW_NAME_MAX)
+    if (!name) return
+    if (views.length >= SAVED_VIEWS_MAX) {
+      setViewError(`最多存 ${SAVED_VIEWS_MAX} 個篩選`)
+      return
+    }
+    await persistViews([...views, { id: crypto.randomUUID(), name, query: query.trim(), filter, conceptId }])
+    setNaming(false)
+    setViewName('')
+  }
+  const applyView = (view: SavedView) => {
+    setQuery(view.query)
+    setFilter(view.filter)
+    setConceptId(view.conceptId && conceptById.has(view.conceptId) ? view.conceptId : '')
+  }
+  const isCurrent = (view: SavedView) => view.query === query.trim() && view.filter === filter && view.conceptId === conceptId
 
   return (
     <div className="overlay" onClick={onClose}>
@@ -121,6 +174,21 @@ export function SearchPanel({ open, onClose, onOpenStar, refreshKey }: Props) {
           />
         </div>
 
+        {views.length > 0 && (
+          <div className="search-panel__views" role="group" aria-label="我的篩選">
+            {views.map((view) => (
+              <span key={view.id} className={isCurrent(view) ? 'chip chip--on search-panel__view' : 'chip search-panel__view'}>
+                <button type="button" onClick={() => applyView(view)}>
+                  ★ {view.name}
+                </button>
+                <button type="button" className="search-panel__view-remove" aria-label={`刪除篩選「${view.name}」`} onClick={() => void persistViews(views.filter((other) => other.id !== view.id))}>
+                  <X size={12} />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
         <div className="search-panel__filters" role="group" aria-label="快速篩選">
           {FILTERS.map((item) => (
             <button
@@ -133,7 +201,63 @@ export function SearchPanel({ open, onClose, onOpenStar, refreshKey }: Props) {
               {item.label}
             </button>
           ))}
+          {graph && graph.concepts.length > 0 && (
+            <select className="field__control search-panel__concept" aria-label="概念" value={conceptId} onChange={(e) => setConceptId(e.target.value)}>
+              <option value="">所有概念</option>
+              {graph.concepts.map((concept) => (
+                <option key={concept.id} value={concept.id}>
+                  {concept.name}
+                </option>
+              ))}
+            </select>
+          )}
         </div>
+
+        {filtered && !loading && (
+          <div className="search-panel__actions">
+            {naming ? (
+              <>
+                <input
+                  className="field__control search-panel__name"
+                  autoFocus
+                  maxLength={SAVED_VIEW_NAME_MAX}
+                  aria-label="篩選名稱"
+                  placeholder="取個名字，例如：沒結論的投資判斷"
+                  value={viewName}
+                  onChange={(e) => setViewName(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && void saveView()}
+                />
+                <button type="button" className="chip chip--on" disabled={!viewName.trim()} onClick={() => void saveView()}>
+                  儲存
+                </button>
+                <button type="button" className="chip" onClick={() => setNaming(false)}>
+                  取消
+                </button>
+              </>
+            ) : (
+              <>
+                {!views.some(isCurrent) && (
+                  <button type="button" className="chip" onClick={() => setNaming(true)}>
+                    ★ 存成我的篩選
+                  </button>
+                )}
+                {starIds.length >= 2 && (
+                  <button
+                    type="button"
+                    className="chip"
+                    onClick={() => {
+                      onClose()
+                      onCompare(starIds.slice(0, COMPARE_MAX))
+                    }}
+                  >
+                    <Columns3 size={13} /> 比較這 {Math.min(starIds.length, COMPARE_MAX)} 件事
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        )}
+        {viewError && <p className="form-error">{viewError}</p>}
 
         {error ? (
           <p className="form-error" role="alert">

@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { classifyRecord, evaluateStar } from '../rules.js'
 import type { RecordKind, RuleRecord } from '../rules.js'
-import { CONCEPT_NAME_MAX, setStarConcepts, starConcepts } from '../routes/graph.js'
+import { CONCEPT_NAME_MAX, STAR_CONCEPT_LIMIT, setStarConcepts, starConcepts } from '../routes/graph.js'
 import { findSimilarStars } from '../routes/stars.js'
 import { readAiContext, readMindsetFrameworks, readStarRules } from '../routes/settings.js'
 import { HttpError, getRow, parseFrameworks } from '../http.js'
@@ -1052,6 +1052,113 @@ export async function suggestConcepts(db: DatabaseSync, provider: AiProvider, st
   return setStarConcepts(db, starId, names.slice(0, CONCEPT_SUGGEST_MAX), 'add')
 }
 
+// ---- 整理我的宇宙：檢查所有事件與概念，給出可以逐項套用的調整建議（不寫入資料庫） ----
+
+export type ConceptSuggestion =
+  | { kind: 'mergeConcept'; fromId: string; fromName: string; toId: string; toName: string; reason: string }
+  | { kind: 'renameConcept'; conceptId: string; from: string; name: string; reason: string }
+  | { kind: 'addConcept'; starId: string; topic: string; name: string; reason: string }
+  | { kind: 'removeConcept'; starId: string; topic: string; conceptId: string; name: string; reason: string }
+
+const TIDY_CONCEPT_STARS = 200
+// 一次最多給幾項建議，太多使用者也看不完
+const TIDY_CONCEPT_MAX = 30
+
+const TIDY_CONCEPTS_SYSTEM = `你是 StarBrain 的宇宙整理助手。使用者的每件事會掛上幾個「概念」，有同樣概念的事在關聯圖上會連在一起。整理的方向是「收斂」：讓概念變少、變共用，相關的事連得起來；不要把概念分得更細，也不要另外發明新概念。只提出確實需要的調整，沒有問題就回空陣列。
+
+可以提出四種調整（依優先順序）：
+- merges：兩個概念意思相同、高度重疊，或一個只是另一個的細分（例如「AI伺服器」與「AI 伺服器」、「拖延」與「拖延症」、「吸塵器維修」與「家電維修」），把 fromId 合併進 toId（都是概念的 id），併進掛得比較多、比較通用的那個。只掛在一件事上的概念，優先考慮併進意思相近的既有概念。
+- removes：某件事掛了明顯不相關的概念，把它拿掉（starId 與 conceptId 都用清單裡的 id）。
+- adds：某件事明顯和某個「既有概念」有關卻沒掛上，替它加上（starId 是事件的 id，name 用既有概念的名稱原文）。只有當一個新名稱能同時串起兩件以上的事時，才可以給新名稱，而且每件事都要各列一項。
+- renames：名稱寫法不清楚或太長的概念，改成 2 到 8 個字的名詞片語；改名不能讓意思變窄或變得更具體（conceptId 是概念的 id，name 是新名稱）。
+每項都要有 reason：繁體中文，30 字內說明原因。id 只能使用清單裡的；不要編造使用者沒寫的內容；所有名稱一律用繁體中文。`
+
+const tidyConceptsSchema = z.object({
+  merges: z.array(z.object({ fromId: z.string(), toId: z.string(), reason: z.string().default('') })).default([]),
+  renames: z.array(z.object({ conceptId: z.string(), name: z.string(), reason: z.string().default('') })).default([]),
+  adds: z.array(z.object({ starId: z.string(), name: z.string(), reason: z.string().default('') })).default([]),
+  removes: z.array(z.object({ starId: z.string(), conceptId: z.string(), reason: z.string().default('') })).default([]),
+})
+
+export async function tidyConcepts(db: DatabaseSync, provider: AiProvider): Promise<{ suggestions: ConceptSuggestion[] }> {
+  const concepts = db
+    .prepare('SELECT c.id, c.name, COUNT(sc.star_id) AS n FROM concepts c LEFT JOIN star_concepts sc ON sc.concept_id = c.id GROUP BY c.id ORDER BY c.name')
+    .all() as { id: string; name: string; n: number }[]
+  const stars = db.prepare('SELECT id, topic FROM stars ORDER BY updated_at DESC, id LIMIT ?').all(TIDY_CONCEPT_STARS) as { id: string; topic: string }[]
+  if (stars.length === 0) return { suggestions: [] }
+  const conceptById = new Map(concepts.map((item) => [item.id, item]))
+  const owned = new Map<string, Set<string>>()
+  for (const row of db.prepare('SELECT star_id, concept_id FROM star_concepts').all() as { star_id: string; concept_id: string }[]) {
+    if (!owned.has(row.star_id)) owned.set(row.star_id, new Set())
+    owned.get(row.star_id)!.add(row.concept_id)
+  }
+  // 每件事最新一筆紀錄的起因、判斷與行動
+  const latest = db.prepare('SELECT problem, viewpoint, conclusion FROM records WHERE star_id = ? ORDER BY occurred_at DESC, created_at DESC LIMIT 1')
+  const starLines = stars.map((star) => {
+    const record = latest.get(star.id) as { problem: string; viewpoint: string | null; conclusion: string | null } | undefined
+    const names = [...(owned.get(star.id) ?? [])].map((id) => conceptById.get(id)?.name).filter(Boolean)
+    const detail = record ? [record.problem, record.viewpoint, record.conclusion].filter((text) => text?.trim()).map((text) => clip(text!)).join('｜') : ''
+    return `- ${star.id}｜${clip(star.topic)}｜概念：${names.join('、') || '（沒有）'}${detail ? `｜${detail}` : ''}`
+  })
+  const user = [
+    ...contextSection(readAiContext(db)),
+    `概念（id｜名稱｜掛在幾件事上）：\n${concepts.map((item) => `- ${item.id}｜${item.name}｜${item.n}`).join('\n') || '（沒有）'}`,
+    `事件（id｜主題｜目前的概念｜重點）：\n${starLines.join('\n')}`,
+  ].join('\n\n')
+  const raw = await provider.generateJson(tidyConceptsSchema, TIDY_CONCEPTS_SYSTEM, user)
+
+  // 模型回的 id 都要對得上資料庫；沒有實際變動、互相衝突的建議丟掉
+  const nameOf = (text: string) => Array.from(text.trim()).slice(0, CONCEPT_NAME_MAX).join('')
+  const starById = new Map(stars.map((star) => [star.id, star]))
+  const touched = new Set<string>()
+  const suggestions: ConceptSuggestion[] = []
+  for (const item of raw.merges) {
+    const from = conceptById.get(item.fromId)
+    const to = conceptById.get(item.toId)
+    if (!from || !to || from.id === to.id || touched.has(from.id) || touched.has(to.id)) continue
+    touched.add(from.id)
+    touched.add(to.id)
+    suggestions.push({ kind: 'mergeConcept', fromId: from.id, fromName: from.name, toId: to.id, toName: to.name, reason: reasonOf(item.reason) })
+  }
+  for (const item of raw.renames) {
+    const concept = conceptById.get(item.conceptId)
+    const name = nameOf(item.name)
+    if (!concept || !name || name === concept.name || touched.has(concept.id)) continue
+    touched.add(concept.id)
+    suggestions.push({ kind: 'renameConcept', conceptId: concept.id, from: concept.name, name, reason: reasonOf(item.reason) })
+  }
+  const pairs = new Set<string>()
+  // 收斂：補上的概念要是既有的；新名稱只有同時串起兩件以上的事才留下
+  const existing = new Map(concepts.map((item) => [item.name.toLowerCase(), item.name]))
+  const newNameStars = new Map<string, Set<string>>()
+  for (const item of raw.adds) {
+    const key = nameOf(item.name).toLowerCase()
+    if (!key || existing.has(key) || !starById.has(item.starId)) continue
+    if (!newNameStars.has(key)) newNameStars.set(key, new Set())
+    newNameStars.get(key)!.add(item.starId)
+  }
+  for (const item of raw.adds) {
+    const star = starById.get(item.starId)
+    const typed = nameOf(item.name)
+    const name = existing.get(typed.toLowerCase()) ?? typed
+    if (!star || !name) continue
+    if (!existing.has(name.toLowerCase()) && (newNameStars.get(name.toLowerCase())?.size ?? 0) < 2) continue
+    const mine = owned.get(star.id) ?? new Set<string>()
+    if ([...mine].some((id) => conceptById.get(id)?.name.toLowerCase() === name.toLowerCase())) continue
+    if (mine.size >= STAR_CONCEPT_LIMIT || pairs.has(`${star.id}|${name.toLowerCase()}`)) continue
+    pairs.add(`${star.id}|${name.toLowerCase()}`)
+    suggestions.push({ kind: 'addConcept', starId: star.id, topic: star.topic, name, reason: reasonOf(item.reason) })
+  }
+  for (const item of raw.removes) {
+    const star = starById.get(item.starId)
+    const concept = conceptById.get(item.conceptId)
+    if (!star || !concept || !owned.get(star.id)?.has(concept.id) || pairs.has(`${star.id}|${concept.id}`)) continue
+    pairs.add(`${star.id}|${concept.id}`)
+    suggestions.push({ kind: 'removeConcept', starId: star.id, topic: star.topic, conceptId: concept.id, name: concept.name, reason: reasonOf(item.reason) })
+  }
+  return { suggestions: suggestions.slice(0, TIDY_CONCEPT_MAX) }
+}
+
 // ---- 思維決策比較：把幾件事最新的紀錄放在一起，請 AI 找出思考上的盲區 ----
 
 export const COMPARE_MIN = 2
@@ -1080,6 +1187,47 @@ const COMPARE_STEPS = [
 ] as const
 
 // 不寫入資料庫，只回傳 AI 的三句話
+// ---- 概念頁：把一個概念底下的紀錄依時間排好，請 AI 說明我對這件事怎麼想、想法怎麼變 ----
+
+const CONCEPT_RECORDS_MAX = 40
+
+const CONCEPT_SUMMARY_SYSTEM = `你是 StarBrain 的思考教練。使用者把同一個「概念」底下的紀錄依時間排好，每筆列出當時的判斷、行動與結果，以及事後的判定（猜對、猜錯）。請幫他整理他在這個概念上的思考。
+
+規則：
+1. 只根據使用者寫下的內容，不要編造他沒寫的事，不要給投資或醫療建議。
+2. summary：他在這個概念上反覆出現的看法或做法，一到兩句。
+3. evolution：時間由舊到新，他的判斷或做法有沒有改變、怎麼變；看不出變化就說「目前看不出明顯變化」，一到兩句。
+4. 一律用繁體中文，直接對使用者說話（用「你」），每一項不超過 120 個字，不要客套話。`
+
+const conceptSummarySchema = z.object({ summary: z.string(), evolution: z.string() })
+
+export async function summarizeConcept(db: DatabaseSync, provider: AiProvider, conceptId: string) {
+  const concept = getRow(db, 'concepts', conceptId)
+  const rows = db
+    .prepare(
+      `SELECT s.topic, r.occurred_at, r.problem, r.viewpoint, r.conclusion, r.outcome, r.verdict FROM records r
+       JOIN stars s ON s.id = r.star_id JOIN star_concepts sc ON sc.star_id = r.star_id
+       WHERE sc.concept_id = ? ORDER BY r.occurred_at DESC, r.created_at DESC LIMIT ?`,
+    )
+    .all(conceptId, CONCEPT_RECORDS_MAX) as Record<string, string | null>[]
+  if (rows.length === 0) throw new HttpError(400, '這個概念底下還沒有紀錄')
+  const VERDICT: Record<string, string> = { right: '猜對了', wrong: '猜錯了', unsure: '說不準' }
+  const lines = rows.reverse().map((row) => {
+    const parts = [
+      `${localDate(row.occurred_at!)}｜${clip(row.topic!)}`,
+      `起因：${clip(row.problem ?? '')}`,
+      ...(row.viewpoint?.trim() ? [`判斷：${clip(row.viewpoint)}`] : []),
+      ...(row.conclusion?.trim() ? [`行動與結果：${clip(row.conclusion)}`] : []),
+      `結果：${OUTCOME_LABEL[row.outcome ?? 'unknown'] ?? '未知'}`,
+      ...(row.verdict ? [`事後判定：${VERDICT[row.verdict] ?? row.verdict}`] : []),
+    ]
+    return `- ${parts.join('｜')}`
+  })
+  const user = [...contextSection(readAiContext(db)), `概念：${concept.name as string}`, `紀錄（由舊到新）：\n${lines.join('\n')}`].join('\n\n')
+  const raw = await provider.generateJson(conceptSummarySchema, CONCEPT_SUMMARY_SYSTEM, user)
+  return { summary: clipText(raw.summary, 200), evolution: clipText(raw.evolution, 200) }
+}
+
 export async function compareStars(db: DatabaseSync, provider: AiProvider, starIds: string[]) {
   const blocks: string[] = []
   for (const id of [...new Set(starIds)]) {

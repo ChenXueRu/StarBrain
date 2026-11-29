@@ -869,7 +869,7 @@ describe('ideas 主題', () => {
     await call('PATCH', `/api/ideas/${idea.id}`, { topic: '閱讀' })
     await make(call, '沒主題')
     const exported = (await call('GET', '/api/export')).body
-    assert.equal(exported.schemaVersion, 9)
+    assert.equal(exported.schemaVersion, 11)
     assert.deepEqual(exported.ideas.map((row: Json) => row.topic).sort(), [null, '閱讀'])
 
     const other = setup()
@@ -912,6 +912,13 @@ describe('ideas', () => {
     assert.equal(edited.status, 200)
     assert.equal(edited.body.text, '改過了')
     assert.equal(edited.body.doneAt, null)
+    assert.equal(edited.body.pinnedAt, null)
+
+    // 置頂記下時間，再置頂一次不改時間；取消置頂清掉
+    const pinned = (await call('PATCH', `/api/ideas/${first.body.id}`, { pinned: true })).body
+    assert.ok(pinned.pinnedAt)
+    assert.equal((await call('PATCH', `/api/ideas/${first.body.id}`, { pinned: true })).body.pinnedAt, pinned.pinnedAt)
+    assert.equal((await call('PATCH', `/api/ideas/${first.body.id}`, { pinned: false })).body.pinnedAt, null)
 
     assert.equal((await call('DELETE', `/api/ideas/${first.body.id}`)).status, 204)
     assert.deepEqual((await call('GET', '/api/ideas')).body.map((row: Json) => row.id), [second.body.id])
@@ -1345,7 +1352,7 @@ describe('export / import', () => {
     const res = await call('GET', '/api/export')
     assert.equal(res.status, 200)
     assert.equal(res.body.app, 'starbrain')
-    assert.equal(res.body.schemaVersion, 9)
+    assert.equal(res.body.schemaVersion, 11)
     assert.ok(Date.parse(res.body.exportedAt))
     assert.equal(res.body.categories.length, 1)
     assert.equal(res.body.groups.length, 2)
@@ -1399,7 +1406,7 @@ describe('export / import', () => {
     assert.equal(res.body.ideas, 0)
     assert.equal(res.body.stars, 2)
     const after = (await target.call('GET', '/api/export')).body
-    assert.equal(after.schemaVersion, 9)
+    assert.equal(after.schemaVersion, 11)
     assert.deepEqual(after.ideas, [])
   })
 
@@ -1416,7 +1423,7 @@ describe('export / import', () => {
     assert.equal(res.body.records, 2)
     assert.equal(res.body.ideas, 2)
     const after = (await target.call('GET', '/api/export')).body
-    assert.equal(after.schemaVersion, 9)
+    assert.equal(after.schemaVersion, 11)
     assert.ok([...after.records, ...after.ideas].every((row: Json) => row.clientRef === null))
   })
 
@@ -1430,7 +1437,7 @@ describe('export / import', () => {
       note: '備註內容',
     })
     const exported = (await source.call('GET', '/api/export')).body
-    assert.equal(exported.schemaVersion, 9)
+    assert.equal(exported.schemaVersion, 11)
     assert.equal(exported.ideas[0].sourceUrl, 'https://example.com/article')
     assert.equal(exported.ideas[0].sourceTitle, '一篇好文章')
     assert.equal(exported.ideas[0].note, '備註內容')
@@ -1492,7 +1499,7 @@ describe('export / import', () => {
     }
     const bad: Json[] = [
       mutate((d) => (d.app = 'other')),
-      mutate((d) => (d.schemaVersion = 10)),
+      mutate((d) => (d.schemaVersion = 12)),
       mutate((d) => (d.schemaVersion = 0)),
       mutate((d) => delete d.records),
       mutate((d) => delete d.ideas),
@@ -1696,5 +1703,63 @@ describe('跨域', () => {
       assert.equal(get.headers.get('access-control-allow-origin'), null)
       assert.equal(get.headers.get('access-control-allow-credentials'), null)
     }
+  })
+})
+
+describe('追蹤判斷', () => {
+  test('設定信心與檢查日期；到期列出，判定後記下時間並算進準確度', async () => {
+    const { call } = setup()
+    const a = (await call('POST', '/api/entries', { problem: '研讀報告', viewpoint: '明年需求會轉強' })).body.record
+    const b = (await call('POST', '/api/entries', { problem: '看好某題材', viewpoint: '下季會漲價' })).body.record
+    const c = (await call('POST', '/api/entries', { problem: '還沒到期', viewpoint: '三年後整併' })).body.record
+
+    assert.equal((await call('PATCH', `/api/records/${a.id}`, { confidence: 120 })).status, 400)
+    await call('PATCH', `/api/records/${a.id}`, { confidence: 80, checkAt: '2020-01-01T00:00:00.000Z' })
+    await call('PATCH', `/api/records/${b.id}`, { confidence: 60, checkAt: '2020-02-01T00:00:00.000Z' })
+    await call('PATCH', `/api/records/${c.id}`, { checkAt: '2999-01-01T00:00:00.000Z' })
+
+    let checks = (await call('GET', '/api/checks')).body
+    assert.deepEqual(
+      checks.due.map((item: Json) => [item.recordId, item.viewpoint, item.confidence]),
+      [
+        [a.id, '明年需求會轉強', 80],
+        [b.id, '下季會漲價', 60],
+      ],
+    )
+    assert.deepEqual(checks.upcoming.map((item: Json) => item.recordId), [c.id])
+    assert.equal(checks.tracking, 3)
+
+    const judged = (await call('PATCH', `/api/records/${a.id}`, { verdict: 'right', verdictNote: '需求確實轉強' })).body
+    assert.equal(judged.verdict, 'right')
+    assert.ok(judged.verdictAt)
+    await call('PATCH', `/api/records/${b.id}`, { verdict: 'wrong' })
+
+    checks = (await call('GET', '/api/checks')).body
+    assert.equal(checks.due.length, 0)
+    assert.deepEqual(checks.total, { right: 1, wrong: 1, unsure: 0 })
+    assert.deepEqual(
+      checks.buckets.map((item: Json) => [item.label, item.right, item.wrong]),
+      [
+        ['51～70%', 0, 1],
+        ['71～85%', 1, 0],
+      ],
+    )
+    // 清掉判定就回到追蹤中，判定時間也清掉
+    const cleared = (await call('PATCH', `/api/records/${b.id}`, { verdict: null })).body
+    assert.equal(cleared.verdictAt, null)
+    assert.equal((await call('GET', '/api/checks')).body.due.length, 1)
+  })
+
+  test('超過 14 天還沒結果、也沒設追蹤的紀錄列出來；有結果或在追蹤的不算', async () => {
+    const { call } = setup()
+    const old = '2020-03-01T00:00:00.000Z'
+    const stale = (await call('POST', '/api/entries', { problem: '忘了追蹤', occurredAt: old })).body.record
+    const done = (await call('POST', '/api/entries', { problem: '已有結果', occurredAt: old, outcome: 'success' })).body.record
+    const tracked = (await call('POST', '/api/entries', { problem: '已在追蹤', occurredAt: old })).body.record
+    await call('PATCH', `/api/records/${tracked.id}`, { checkAt: '2999-01-01T00:00:00.000Z' })
+    await call('POST', '/api/entries', { problem: '才剛記' })
+    const checks = (await call('GET', '/api/checks')).body
+    assert.deepEqual(checks.stale.map((item: Json) => [item.recordId, item.outcome]), [[stale.id, 'unknown']])
+    assert.ok(done.id)
   })
 })

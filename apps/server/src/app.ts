@@ -12,6 +12,7 @@ import { graphRoutes } from './routes/graph.js'
 import { groupsRoutes } from './routes/groups.js'
 import { ideasRoutes } from './routes/ideas.js'
 import { inboxRoutes } from './routes/inbox.js'
+import { checksRoutes } from './routes/checks.js'
 import { reviewRoutes } from './routes/review.js'
 import { recordsRoutes } from './routes/records.js'
 import { settingsRoutes } from './routes/settings.js'
@@ -32,6 +33,7 @@ export function createApp(db: DatabaseSync, { backupDir, backupKeep = 30, ai, un
   app.route('/api/stars', starsRoutes(db))
   app.route('/api/records', recordsRoutes(db))
   app.route('/api/review', reviewRoutes(db))
+  app.route('/api/checks', checksRoutes(db))
   app.route('/api/entries', entriesRoutes(db))
   app.route('/api/graph', graphRoutes(db))
   app.route('/api/ideas', ideasRoutes(db, ai))

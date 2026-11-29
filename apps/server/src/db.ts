@@ -134,6 +134,19 @@ export const migrations: string[] = [
   ALTER TABLE ideas ADD COLUMN source_title TEXT;
   ALTER TABLE ideas ADD COLUMN note TEXT;
   `,
+  // 追蹤判斷：信心（0～100）、什麼時候回來檢查，以及到期後的判定（right／wrong／unsure）與說明
+  `
+  ALTER TABLE records ADD COLUMN confidence INTEGER;
+  ALTER TABLE records ADD COLUMN check_at TEXT;
+  ALTER TABLE records ADD COLUMN verdict TEXT;
+  ALTER TABLE records ADD COLUMN verdict_note TEXT;
+  ALTER TABLE records ADD COLUMN verdict_at TEXT;
+  CREATE INDEX idx_records_check_at ON records(check_at);
+  `,
+  // 想法收件匣／停駐站的置頂：置頂的時間（NULL 表示沒置頂）
+  `
+  ALTER TABLE ideas ADD COLUMN pinned_at TEXT;
+  `,
 ]
 
 export const SCHEMA_VERSION = migrations.length

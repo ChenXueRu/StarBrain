@@ -234,17 +234,25 @@ export function layoutClusters(
 
   // 平面：星系圖就是畫面的平面。立體：星系圖平放成水平的圓盤（x–z），自轉時像轉盤一樣繞著轉，不會轉成側面一條線；
   // 大分區的名稱浮在那一區的上方
+  // 立體時每個大分區、每個星系各有自己的高度（固定的錯落，不是亂數），圓盤不會是一張平板，轉起來有前後上下的層次
+  const stagger = (index: number, ratio: number) => (((index + 1) * ratio) % 1) - 0.5
   const out = new Map<string, Point3>()
+  let regionIndex = 0
   for (const [region, packed] of inRegion) {
     const base = regions.centers.get(region)!
+    const regionLift = depth ? stagger(regionIndex++, 0.618) * regions.radius * 0.35 : 0
     let top = Infinity
+    let high = Infinity
+    let clusterIndex = 0
     for (const [cluster, c] of packed.centers) {
       const { points, radius } = local.get(cluster)!
       top = Math.min(top, c.y - radius)
+      const lift = regionLift + (depth ? stagger(clusterIndex++, 0.382) * packed.radius * 0.9 : 0)
+      high = Math.min(high, lift - radius)
       const at = { x: base.x + c.x, y: base.y + c.y }
-      for (const [id, p] of points) out.set(id, depth ? { x: at.x + p.x, y: p.y, z: at.y + p.z } : { x: at.x + p.x, y: at.y + p.y, z: 0 })
+      for (const [id, p] of points) out.set(id, depth ? { x: at.x + p.x, y: lift + p.y, z: at.y + p.z } : { x: at.x + p.x, y: at.y + p.y, z: 0 })
     }
-    out.set(`r:${region}`, depth ? { x: base.x, y: -spacing, z: base.y } : { x: base.x, y: base.y + top - spacing * 0.4, z: 0 })
+    out.set(`r:${region}`, depth ? { x: base.x, y: Math.min(high, regionLift) - spacing, z: base.y } : { x: base.x, y: base.y + top - spacing * 0.4, z: 0 })
   }
   return out
 }

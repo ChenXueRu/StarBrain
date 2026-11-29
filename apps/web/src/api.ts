@@ -50,6 +50,16 @@ export type StarRecord = EntryRecord & {
   // AI 觀點：匯入 AI 對話時 AI 回答的摘要，不是使用者自己的節點，不計入點亮
   aiAnswer: string | null
   kind: RecordKind
+} & Tracking
+
+// 追蹤判斷：信心（0～100）、什麼時候回來檢查，到期後的判定與說明
+export type Verdict = 'right' | 'wrong' | 'unsure'
+export type Tracking = {
+  confidence: number | null
+  checkAt: string | null
+  verdict: Verdict | null
+  verdictNote: string | null
+  verdictAt: string | null
 }
 
 export type RecordChanges = {
@@ -64,6 +74,10 @@ export type RecordChanges = {
   outcome?: Outcome
   mode?: Mode
   occurredAt?: string
+  confidence?: number | null
+  checkAt?: string | null
+  verdict?: Verdict | null
+  verdictNote?: string | null
 }
 
 export type Concept = { id: string; name: string }
@@ -154,9 +168,15 @@ export type Idea = {
   sourceUrl: string | null
   sourceTitle: string | null
   note: string | null
+  // 置頂的時間；沒置頂是 null
+  pinnedAt: string | null
   createdAt: string
   updatedAt: string
 }
+
+// 置頂的排最前面（後置頂的在前），其餘照原本的順序
+export const pinnedFirst = (list: Idea[]) =>
+  [...list].sort((a, b) => (a.pinnedAt === b.pinnedAt ? 0 : a.pinnedAt === null ? 1 : b.pinnedAt === null ? -1 : b.pinnedAt.localeCompare(a.pinnedAt)))
 
 export type AiProviderId = 'none' | 'ollama' | 'local' | 'claude' | 'openai' | 'gemini'
 export type AiKeyProvider = 'claude' | 'openai' | 'gemini'
@@ -332,11 +352,21 @@ export const setStarConcepts = (starId: string, names: string[]) =>
 // 改名；改成已有的名稱就是合併
 export const renameConcept = (id: string, name: string) => request<Concept>('PATCH', `/api/graph/concepts/${id}`, { name })
 export const deleteConcept = (id: string) => request<void>('DELETE', `/api/graph/concepts/${id}`)
+// 整理我的宇宙：AI 給的概念調整建議，由使用者逐項套用
+export type ConceptSuggestion =
+  | { kind: 'mergeConcept'; fromId: string; fromName: string; toId: string; toName: string; reason: string }
+  | { kind: 'renameConcept'; conceptId: string; from: string; name: string; reason: string }
+  | { kind: 'addConcept'; starId: string; topic: string; name: string; reason: string }
+  | { kind: 'removeConcept'; starId: string; topic: string; conceptId: string; name: string; reason: string }
+export const tidyConceptsWithAi = () => request<{ suggestions: ConceptSuggestion[] }>('POST', '/api/ai/tidy-concepts')
 export const createLink = (aId: string, bId: string, note?: string) => request<StarLink>('POST', '/api/graph/links', { aId, bId, note })
 export const deleteLink = (id: string) => request<void>('DELETE', `/api/graph/links/${id}`)
 // 請 AI 替星體標上概念（直接寫入），回傳星體目前的概念
 // 思維決策比較：AI 從幾件事最新的紀錄裡找盲區
 export type CompareAdvice = { pattern: string; difference: string; next: string }
+// 概念頁：AI 整理這個概念底下的紀錄（不寫入資料）
+export type ConceptSummary = { summary: string; evolution: string }
+export const summarizeConceptWithAi = (conceptId: string) => request<ConceptSummary>('POST', `/api/ai/concept-summary/${conceptId}`)
 export const compareWithAi = (starIds: string[]) => request<CompareAdvice>('POST', '/api/ai/compare', { starIds })
 export const suggestConceptsWithAi = (starId: string) => request<Concept[]>('POST', `/api/ai/concepts/${starId}`)
 
@@ -374,6 +404,7 @@ export const updateIdea = (
   changes: {
     text?: string
     done?: boolean
+    pinned?: boolean
     topic?: string | null
     note?: string | null
     sourceUrl?: string | null
@@ -440,6 +471,22 @@ export type WeeklyReview = {
   gradeUps: (ReviewStar & { from: number; to: number })[]
   fastFailures: number
 }
+export type CheckItem = Tracking & {
+  recordId: string
+  starId: string
+  topic: string
+  problem: string
+  viewpoint: string | null
+  conclusion: string | null
+  occurredAt: string
+  outcome: Outcome
+  checkAt: string
+}
+// 忘了設追蹤的紀錄：還沒有結果，也還沒設回來檢查的時間
+export type StaleItem = Omit<CheckItem, 'checkAt'> & { checkAt: null }
+export type VerdictCount = { right: number; wrong: number; unsure: number }
+export type Checks = { due: CheckItem[]; upcoming: CheckItem[]; stale: StaleItem[]; tracking: number; total: VerdictCount; buckets: (VerdictCount & { label: string })[] }
+export const getChecks = () => request<Checks>('GET', '/api/checks')
 export const getReview = (days: number) => request<Review>('GET', `/api/review?days=${days}`)
 export const getWeeklyReview = () => request<WeeklyReview>('GET', '/api/review/weekly')
 

@@ -1,7 +1,7 @@
 import { CalendarDays, ChevronDown, ChevronUp, ClipboardPaste, LoaderCircle, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
-import { askUniverse, findSimilar, getFollowUp, getStar, importChat, isNetworkError, parseWithAi } from '../api'
+import { askUniverse, createLink, getGraph, findSimilar, getFollowUp, getStar, importChat, isNetworkError, parseWithAi } from '../api'
 import type { AiDraft, AiFollowUp, EntryInput, EntryResult, FollowUpField, Mode, Outcome, Star, StarRecord } from '../api'
 import { aiErrorMessage } from '../aiUtils'
 import { ASK_DRAFT_KEY, COMPOSER_DRAFT_KEY, IDEA_DRAFT_KEY, IMPORT_DRAFT_KEY, readDraft, writeDraft } from '../drafts'
@@ -12,6 +12,8 @@ import { IMPORT_MAX, isOnlyLink } from '../shareTarget'
 import { useSpeech } from '../speech'
 import { OUTCOME_LABEL, STEPS } from '../flow'
 import { classifyRecord, formatDateTime, nextBlankField } from '../starUtils'
+import type { MentionStar } from '../mention'
+import { allKnownStars, rememberStars } from '../starCache'
 
 
 // 完整表單的欄位：起因以外的步驟（起因就是輸入框那一段）
@@ -129,6 +131,10 @@ export function Composer({
   // 對話輸入框：沒有草稿時是要說的事，有追問時是自己的答案
   // 初始值取自上次沒送出的草稿（切換面板、重新整理都不會丟）
   const [input, setInput] = useState(() => readDraft(COMPOSER_DRAFT_KEY, MAX_TEXT))
+  // 寫字時用「@」挑過的事：存檔後連起來
+  const [mentions, setMentions] = useState<MentionStar[]>([])
+  // 補抓事件清單後重畫，讓 @ 選單拿到新的清單
+  const [, setStarsLoaded] = useState(0)
   // 完整表單的問題欄，也是 AI 草稿的問題
   const [problem, setProblem] = useState('')
   const [formOpen, setFormOpen] = useState(false)
@@ -315,6 +321,7 @@ export function Composer({
   // 全部放掉，回到空白的對話；note 是對話裡留下的一句提示
   function resetAll(note?: string) {
     convoRef.current++
+    setMentions([])
     setInput('')
     setProblem('')
     setTopic('')
@@ -597,6 +604,11 @@ export function Composer({
       resetAll(opts.offline ? `AI 需要連線，先把這段話直接存成紀錄。${saved}` : saved)
       setSourceIdeas([])
       if (result) {
+        // 用「@」挑過、還留在「連到」清單上的事，和這件事連起來；不看文字，AI 整理改寫過也不會漏；失敗不影響存檔
+        for (const { id } of mentions) {
+          if (id !== result.star.id) await createLink(result.star.id, id).catch(() => {})
+        }
+        setMentions([])
         onSaved(result)
         if (sourceIdeas.length > 0) onIdeaDone(sourceIdeas)
       } else {
@@ -1077,9 +1089,40 @@ export function Composer({
         </div>
       )}
 
+      {view === 'record' && !importOpen && mentions.length > 0 && (
+        <div className="mention-picks" aria-label="存檔後連到這些事">
+          <span>存檔後連到</span>
+          {mentions.map((star) => (
+            <button
+              key={star.id}
+              type="button"
+              className="chip mention-picks__chip"
+              aria-label={`不要連到「${star.topic}」`}
+              onClick={() => setMentions((list) => list.filter((item) => item.id !== star.id))}
+            >
+              @{star.topic} ×
+            </button>
+          ))}
+        </div>
+      )}
       {!(view === 'record' && importOpen) && (
         <ChatInput
           {...inputProps}
+          mention={
+            view === 'record'
+              ? {
+                  stars: allKnownStars().map(({ id, topic }) => ({ id, topic })),
+                  onPick: (star) => setMentions((list) => (list.some((item) => item.id === star.id) ? list : [...list, star])),
+                  load: () =>
+                    void getGraph()
+                      .then((graph) => {
+                        rememberStars(graph.stars)
+                        setStarsLoaded((n) => n + 1)
+                      })
+                      .catch(() => {}),
+                }
+              : undefined
+          }
           speech={mic}
           leading={
             view === 'record' && (formOpen || !draftActive) ? (

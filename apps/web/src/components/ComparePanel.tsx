@@ -6,7 +6,8 @@ import { OUTCOME_LABEL, STEPS, compareInsights, skippedSteps, stepText } from '.
 import { formatDateTime, KIND_LABEL } from '../starUtils'
 
 // 從哪裡進來：某件事（帶入它的相似事件）、某個概念（它底下的事件）、同一件事的歷次紀錄（historyStarId），或從上方選單（自己選）
-export type CompareSource = { starId?: string; conceptId?: string; historyStarId?: string }
+// starIds：直接比較這幾件事（例如搜尋篩出來的）
+export type CompareSource = { starId?: string; conceptId?: string; historyStarId?: string; starIds?: string[] }
 
 type Props = {
   source: CompareSource
@@ -56,7 +57,9 @@ export function ComparePanel({ source, onClose, onOpenStar, aiEnabled, onIdeaSav
       .then((data) => {
         if (ignore) return
         setGraph(data)
-        if (source.conceptId) {
+        if (source.starIds) {
+          setIds(source.starIds.filter((id) => data.stars.some((star) => star.id === id)).slice(0, MAX))
+        } else if (source.conceptId) {
           setIds(data.stars.filter((star) => star.conceptIds.includes(source.conceptId!)).map((star) => star.id).slice(0, MAX))
         } else if (!source.starId) {
           setIds([])

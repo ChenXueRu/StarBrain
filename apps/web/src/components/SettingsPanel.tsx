@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { AiSection } from './AiSection'
 import { BackupSection } from './BackupSection'
 import { InboxSection } from './InboxSection'
+import { TidySection } from './TidySection'
 
 type Props = {
   open: boolean
@@ -10,6 +11,8 @@ type Props = {
   onAiChanged: () => Promise<void>
   // 還原或匯入後整批資料被取代；App 負責重抓星體、想法並顯示提示
   onDataReplaced: (message: string) => void
+  // 整理我的宇宙套用了一項建議，關聯圖要重抓
+  onStructureChanged: () => void
 }
 
 export function SettingsPanel({
@@ -17,6 +20,7 @@ export function SettingsPanel({
   onClose,
   onAiChanged,
   onDataReplaced,
+  onStructureChanged,
 }: Props) {
   const [dataVersion, setDataVersion] = useState(0)
 
@@ -41,6 +45,7 @@ export function SettingsPanel({
 
         {/* 資料被取代後換掉 key，重新載入設定 */}
         <AiSection key={`ai-${dataVersion}`} onChanged={onAiChanged} />
+        <TidySection key={`tidy-${dataVersion}`} onChanged={onStructureChanged} />
         <InboxSection key={`inbox-${dataVersion}`} />
         <BackupSection
           onDataReplaced={(message) => {

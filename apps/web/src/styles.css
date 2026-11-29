@@ -242,7 +242,7 @@ option {
 
 .topbar .icon-button,
 .topbar__outbox,
-.topbar__ideas {
+.topbar__badged {
   pointer-events: auto;
 }
 
@@ -332,7 +332,7 @@ option {
   pointer-events: auto;
 }
 
-.topbar__ideas,
+.topbar__badged,
 .topbar__outbox {
   position: relative;
   display: flex;
@@ -342,7 +342,7 @@ option {
   color: var(--offline);
 }
 
-.topbar__ideas .badge,
+.topbar__badged .badge,
 .topbar__outbox .badge {
   top: -5px;
   right: -5px;
@@ -1201,10 +1201,7 @@ a.button {
 }
 
 .idea__text--clamp {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 4;
-  line-clamp: 4;
+  max-height: calc(1.5em * 4);
   overflow: hidden;
 }
 
@@ -3481,12 +3478,6 @@ button.review__item:hover, .review__link:hover { background: var(--border); }
   gap: 6px;
 }
 
-.idea-dock-link {
-  min-height: 32px;
-  padding: 0 12px;
-  font-size: 13px;
-}
-
 .idea__source {
   display: inline-flex;
   align-items: center;
@@ -3845,10 +3836,7 @@ a.idea__source:hover {
 }
 
 .dock-card__text--clamp {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 5;
-  line-clamp: 5;
+  max-height: calc(1.55em * 5);
   overflow: hidden;
 }
 
@@ -3980,4 +3968,594 @@ a.dock-card__source:hover {
 
 .dock-card__delete:hover {
   color: var(--offline);
+}
+
+/* 追蹤判斷：紀錄裡的追蹤區塊、標記，以及回顧裡的準確度 */
+.track {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.track--due {
+  border-color: rgba(255, 217, 138, 0.55);
+  background: rgba(255, 217, 138, 0.06);
+}
+
+.track--right {
+  border-color: rgba(110, 231, 168, 0.4);
+}
+
+.track--wrong {
+  border-color: rgba(248, 113, 113, 0.4);
+}
+
+.track__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.track__meta {
+  color: var(--text-dim);
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.track__note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--text-dim);
+  overflow-wrap: anywhere;
+}
+
+.track__chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.track__start {
+  align-self: flex-start;
+  margin-top: 10px;
+}
+
+.track__date {
+  min-height: 32px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text);
+  color-scheme: dark;
+  font: inherit;
+  font-size: 13px;
+}
+
+.track__verdict--right {
+  border-color: rgba(110, 231, 168, 0.5);
+  color: var(--online);
+}
+
+.track__verdict--wrong {
+  border-color: rgba(248, 113, 113, 0.5);
+  color: var(--offline);
+}
+
+.track__badge {
+  padding: 1px 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.track__badge--due {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.track__badge--right {
+  border-color: var(--online);
+  color: var(--online);
+}
+
+.track__badge--wrong {
+  border-color: var(--offline);
+  color: var(--offline);
+}
+
+.review__check {
+  display: flex;
+  flex-direction: column;
+}
+
+.calibration {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.calibration li {
+  display: grid;
+  grid-template-columns: 7.5em 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.calibration__label,
+.calibration__value {
+  color: var(--text-dim);
+  white-space: nowrap;
+}
+
+.calibration__bar {
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(248, 113, 113, 0.35);
+  overflow: hidden;
+}
+
+.calibration__right {
+  display: block;
+  height: 100%;
+  background: var(--online);
+}
+
+/* 時間線的熱度日曆：一欄一週，顏色沿用星空的金色 */
+.heatmap {
+  margin: 8px 0 12px;
+}
+
+.heatmap__body {
+  display: flex;
+  gap: 6px;
+}
+
+.heatmap__weekdays {
+  display: grid;
+  grid-template-rows: repeat(7, 1fr);
+  gap: 2px;
+  color: var(--text-dim);
+  font-size: 10px;
+  line-height: 1;
+}
+
+.heatmap__weekdays span {
+  display: flex;
+  align-items: center;
+}
+
+.heatmap__grid {
+  flex: 1;
+  display: grid;
+  grid-template-rows: repeat(7, auto);
+  grid-auto-flow: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.heatmap__cell {
+  display: block;
+  aspect-ratio: 1;
+  min-width: 0;
+  max-width: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+button.heatmap__cell:not(:disabled) {
+  cursor: pointer;
+}
+
+.heatmap__cell--out {
+  background: transparent;
+}
+
+.heatmap__cell--1 {
+  background: rgba(255, 217, 138, 0.28);
+}
+
+.heatmap__cell--2 {
+  background: rgba(255, 217, 138, 0.5);
+}
+
+.heatmap__cell--3 {
+  background: rgba(255, 217, 138, 0.75);
+}
+
+.heatmap__cell--4 {
+  background: var(--accent);
+  box-shadow: 0 0 6px rgba(255, 217, 138, 0.6);
+}
+
+.heatmap__cell.is-selected {
+  outline: 2px solid #fff;
+  outline-offset: 1px;
+}
+
+.heatmap__legend {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 3px;
+  margin-top: 6px;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.heatmap__legend .heatmap__cell {
+  width: 10px;
+  min-width: 10px;
+}
+
+.timeline__day-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+/* 搜尋：我的篩選、概念下拉與動作列 */
+.search-panel__views,
+.search-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.search-panel__view {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+}
+
+.search-panel__view button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.search-panel__view-remove {
+  display: inline-flex;
+  margin-left: 4px;
+  opacity: 0.6;
+}
+
+.search-panel__concept {
+  width: auto;
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+
+.search-panel__name {
+  flex: 1 1 180px;
+  min-height: 34px;
+}
+
+/* 閱讀卡片（時間線的閱讀模式、概念頁、舊事重現） */
+.read-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.read-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.035);
+}
+
+.read-card__topic {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.read-card__topic:hover {
+  color: var(--accent);
+}
+
+.read-card__time {
+  margin-left: auto;
+  color: var(--text-dim);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.read-card__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.read-card__concept {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(94, 234, 212, 0.1);
+  color: #9be9d8;
+  font-size: 11px;
+}
+
+.read-card__main,
+.read-card__sub {
+  margin: 0;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+.read-card__main {
+  font-size: 15px;
+}
+
+.read-card__sub {
+  color: var(--text-dim);
+  font-size: 14px;
+}
+
+.read-card__label {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--accent);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+
+.read-card__steps summary {
+  color: var(--text-dim);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.read-card__steps dl {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 8px 0 0;
+}
+
+.read-card__steps dt {
+  color: var(--text-dim);
+  font-size: 12px;
+}
+
+.read-card__steps dd {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.timeline__view {
+  margin-bottom: 10px;
+}
+
+/* 概念頁 */
+.concept-page__stats {
+  margin: 0 0 8px;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.concept-page__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.concept-page__summary {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  border: 1px solid rgba(255, 217, 138, 0.35);
+  border-radius: 14px;
+  background: rgba(255, 217, 138, 0.05);
+}
+
+.concept-page__summary p {
+  margin: 0;
+  line-height: 1.6;
+}
+
+.read-card__badges .compare__outcome,
+.read-card__badges .record__kind {
+  padding: 1px 8px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+/* 打「@」挑一件既有的事 */
+.composer__row {
+  position: relative;
+}
+
+.mention {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 6px;
+  list-style: none;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface-solid);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.mention__item {
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.mention__item.is-active,
+.mention__item:hover {
+  background: rgba(255, 217, 138, 0.12);
+  color: var(--accent);
+}
+
+/* @ 挑過的事：存檔後連起來，點一下拿掉 */
+.mention-picks {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 6px;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+.mention-picks__chip {
+  max-width: 100%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+/* 判定時順便標上結果 */
+.track__sync {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--text-dim);
+  font-size: 13px;
+}
+
+/* 自己寫的文字的輕量排版（RichText） */
+.rich p {
+  margin: 0;
+  white-space: pre-wrap;
+}
+
+.rich p + p {
+  margin-top: 0.35em;
+}
+
+.rich .rich__heading {
+  font-weight: 600;
+}
+
+.rich .rich__item {
+  position: relative;
+  margin-top: 0.15em;
+}
+
+.rich__bullet {
+  position: absolute;
+  color: var(--text-dim);
+}
+
+.rich code {
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: 0.92em;
+}
+
+.rich a {
+  color: var(--accent);
+  overflow-wrap: anywhere;
+}
+
+/* 熱度日曆：那天有「快思考＋未成功」，右上角一個紅點 */
+.heatmap__cell--alert {
+  position: relative;
+}
+
+.heatmap__cell--alert::after {
+  content: '';
+  position: absolute;
+  top: -1px;
+  right: -1px;
+  width: 40%;
+  height: 40%;
+  max-width: 6px;
+  max-height: 6px;
+  border-radius: 50%;
+  background: var(--offline);
+}
+
+.heatmap__legend-alert {
+  margin-left: 8px;
+}
+
+/* 想法：收件匣與停駐站的切換、置頂 */
+.idea-tabs {
+  font-size: 13px;
+}
+
+.idea__pin,
+.dock-card__pin {
+  color: var(--text-dim);
+}
+
+.idea__pin.is-on,
+.dock-card__pin.is-on {
+  color: var(--accent);
+}
+
+.dock-card__pin {
+  width: 30px;
+  height: 30px;
+}
+
+.idea-topic--pinned .idea-topic__toggle {
+  cursor: default;
+  color: var(--accent);
+}
+
+.dock-card--pinned {
+  border-color: rgba(255, 217, 138, 0.45);
 }
