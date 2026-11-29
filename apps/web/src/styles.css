@@ -4559,3 +4559,29 @@ button.heatmap__cell:not(:disabled) {
 .dock-card--pinned {
   border-color: rgba(255, 217, 138, 0.45);
 }
+
+/* 想法清單：文字佔滿整列寬度，日期與按鈕換到下一行（按鈕靠右），側邊面板窄時文字才不會擠成一條 */
+.idea {
+  flex-wrap: wrap;
+}
+
+.idea__main {
+  flex: 1 1 calc(100% - 48px);
+}
+
+.idea__date {
+  align-self: center;
+  margin: 0 auto 0 42px;
+  padding-top: 0;
+}
+
+.idea > .icon-button:not(.idea__check) {
+  width: 34px;
+  height: 34px;
+}
+
+/* 收合時段落之間不留空隙，才不會切在半行 */
+.idea__text--clamp p + p,
+.dock-card__text--clamp p + p {
+  margin-top: 0;
+}
